@@ -25,21 +25,20 @@
   }
 }
 
-/* Slow-ease 4s breathing animation for Takeover outline circle */
+/* Smooth 8s (4s inhale + 4s exhale) breathing animation for Takeover outline circle */
 @keyframes takeoverBreathe {
-
   0%,
   100% {
     transform: scale(0.86);
   }
 
   50% {
-    transform: scale(1.06);
+    transform: scale(1.08);
   }
 }
 
 .takeover-breathe {
-  animation: takeoverBreathe 4s ease-in-out infinite;
+  animation: takeoverBreathe 8s ease-in-out infinite;
 }
 
 .takeover-root button:focus-visible,

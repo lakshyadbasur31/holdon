@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { PhoneCall } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Copy, MessageSquare, PhoneCall } from 'lucide-react';
 import { useHoldOn } from '../context/HoldOnContext';
 
 const CALLER_SCRIPT = 'I will verify this independently. I am ending this call.';
@@ -7,8 +7,33 @@ const CALLER_SCRIPT = 'I will verify this independently. I am ending this call.'
 export default function TakeoverOverlay() {
   const { takeoverOpen, dismissTakeoverToAct, buildFamilyAlertText } = useHoldOn();
   const [copied, setCopied] = useState(false);
+  const [breathTick, setBreathTick] = useState(0); // 0..3 = inhale 4..1, 4..7 = exhale 4..1
+
+  // Lock page-level body scrolling while takeover overlay is open
+  useEffect(() => {
+    if (!takeoverOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    setBreathTick(0);
+
+    const interval = setInterval(() => {
+      setBreathTick((prev) => (prev + 1) % 8);
+    }, 1000);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      clearInterval(interval);
+    };
+  }, [takeoverOpen]);
 
   if (!takeoverOpen) return null;
+
+  const isInhale = breathTick < 4;
+  const phaseCountdown = isInhale ? 4 - breathTick : 8 - breathTick;
+  const phaseLabel = isInhale ? 'Breathe IN' : 'Breathe OUT';
+  const phaseSubLabel = isInhale ? 'Inhale for 4s' : 'Exhale for 4s';
+
+  const whatsappMessage = buildFamilyAlertText();
 
   const handleCopyScript = async () => {
     try {
@@ -21,7 +46,7 @@ export default function TakeoverOverlay() {
   };
 
   const handleWhatsAppAlert = () => {
-    const msg = encodeURIComponent(buildFamilyAlertText());
+    const msg = encodeURIComponent(whatsappMessage);
     window.open(`https://wa.me/?text=${msg}`, '_blank', 'noopener,noreferrer');
     dismissTakeoverToAct();
   };
@@ -35,85 +60,148 @@ export default function TakeoverOverlay() {
       role="dialog"
       aria-modal="true"
       aria-labelledby="takeover-title"
-      className="takeover-root fixed inset-0 z-50 bg-[#C8201B] text-[#FFFFFF] overflow-y-auto flex flex-col items-center justify-center p-5 md:p-8"
+      aria-describedby="takeover-subtitle"
+      className="takeover-root fixed inset-0 z-50 w-screen h-[100dvh] bg-[#C8201B] text-[#FFFFFF] overflow-y-auto overscroll-contain flex items-start md:items-center justify-center p-4 sm:p-6 md:p-8"
     >
-      <div className="w-full max-w-xl flex flex-col items-center text-center gap-6">
-        <h1
-          id="takeover-title"
-          className="text-[48px] md:text-[64px] font-bold tracking-tight leading-none text-[#FFFFFF]"
-        >
-          HANG UP
-        </h1>
-
-        <p className="text-[22px] font-bold text-[#FFFFFF]">
-          You do not have to decide right now. Pause and breathe.
-        </p>
-
-        {/* 4s breathing circle (outline SVG) */}
-        <div className="flex flex-col items-center gap-2 my-1">
-          <svg
-            width="136"
-            height="136"
-            viewBox="0 0 136 136"
-            className="takeover-breathe"
-            aria-label="Four second breathing guide"
+      <div className="w-full max-w-5xl my-auto flex flex-col gap-5 md:gap-6">
+        {/* Top Dominant Heading + Short Reassuring Instruction */}
+        <header className="text-center space-y-2 border-b-2 border-[#FFFFFF] pb-4">
+          <h1
+            id="takeover-title"
+            className="text-[48px] sm:text-[56px] md:text-[64px] font-bold tracking-tight leading-none text-[#FFFFFF]"
           >
-            <circle
-              cx="68"
-              cy="68"
-              r="58"
-              fill="none"
-              stroke="#FFFFFF"
-              strokeWidth="4"
-            />
-          </svg>
-          <span className="text-[18px] font-bold text-[#FFFFFF]">
-            Breathe in 4 seconds, breathe out 4 seconds
-          </span>
-        </div>
+            HANG UP
+          </h1>
+          <p
+            id="takeover-subtitle"
+            className="text-[20px] sm:text-[22px] font-bold text-[#FFFFFF]"
+          >
+            You do not have to decide right now. Pause, breathe, and end the call.
+          </p>
+        </header>
 
-        {/* Exact scripted line box */}
-        <div className="w-full bg-[#14161A] text-[#F6F3EC] border-2 border-[#FFFFFF] rounded-[6px] p-4 text-left">
-          <div className="text-[16px] font-bold uppercase tracking-wide mb-1">
-            Say this to the caller:
+        {/* Responsive 2-column grid on desktop, 1-column stack on mobile */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-5 md:gap-6 items-stretch">
+          {/* Left Column: 4s Inhale / 4s Exhale Breathing Circle + Say This Box */}
+          <div className="md:col-span-5 flex flex-col justify-between gap-4">
+            <div className="bg-[#14161A] text-[#FFFFFF] border-2 border-[#FFFFFF] rounded-[6px] p-4 sm:p-5 flex flex-col items-center text-center gap-3">
+              <div className="relative w-40 h-40 flex items-center justify-center">
+                <svg
+                  width="160"
+                  height="160"
+                  viewBox="0 0 160 160"
+                  className="takeover-breathe"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="80"
+                    cy="80"
+                    r="66"
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeWidth="4"
+                  />
+                </svg>
+                <div
+                  aria-live="polite"
+                  className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-2"
+                >
+                  <span className="text-[18px] font-bold text-[#FFFFFF] leading-tight">
+                    {phaseLabel}
+                  </span>
+                  <span
+                    data-testid="breath-countdown"
+                    className="font-mono text-[36px] font-bold leading-none text-[#FFFFFF] mt-1"
+                  >
+                    {phaseCountdown}s
+                  </span>
+                </div>
+              </div>
+              <p className="text-[18px] font-bold text-[#F6F3EC]">
+                {phaseSubLabel} · 4s inhale, 4s exhale
+              </p>
+            </div>
+
+            <div className="bg-[#14161A] text-[#F6F3EC] border-2 border-[#FFFFFF] rounded-[6px] p-4 text-left flex-1 flex flex-col justify-center">
+              <div className="text-[16px] font-bold uppercase tracking-wide text-[#F6F3EC] mb-1">
+                Say this to the caller:
+              </div>
+              <p className="text-[20px] sm:text-[22px] font-bold leading-snug text-[#FFFFFF]">
+                “{CALLER_SCRIPT}”
+              </p>
+            </div>
           </div>
-          <p className="text-[22px] font-bold leading-snug">“{CALLER_SCRIPT}”</p>
-        </div>
 
-        {/* Action Buttons (>= 64px tall) */}
-        <div className="w-full grid grid-cols-1 gap-3">
-          <button
-            type="button"
-            onClick={handleCopyScript}
-            className="min-h-[64px] w-full px-5 bg-[#FFFFFF] text-[#14161A] border-2 border-[#FFFFFF] rounded-[6px] font-bold text-[20px] hover:bg-[#F6F3EC]"
-          >
-            {copied ? 'Copied: say this to the caller' : 'Copy "say this to the caller"'}
-          </button>
+          {/* Right Column: Safety Actions + WhatsApp Preview + Quiet Dismiss */}
+          <div className="md:col-span-7 flex flex-col justify-between gap-4">
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={handleCopyScript}
+                aria-label="Copy sentence to say to the caller"
+                className="min-h-[64px] w-full px-5 py-3 bg-[#FFFFFF] text-[#14161A] border-2 border-[#FFFFFF] rounded-[6px] font-bold text-[20px] inline-flex items-center justify-center gap-2.5 hover:bg-[#F6F3EC]"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-5 h-5 shrink-0" strokeWidth={2.5} />
+                    Copied: say this to the caller
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-5 h-5 shrink-0" strokeWidth={2} />
+                    Copy &ldquo;say this to the caller&rdquo;
+                  </>
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={handleWhatsAppAlert}
-            className="min-h-[64px] w-full px-5 bg-[#14161A] text-[#F6F3EC] border-2 border-[#FFFFFF] rounded-[6px] font-bold text-[20px] hover:bg-[#2A2E36]"
-          >
-            WhatsApp family alert
-          </button>
+              {/* Meaningful WhatsApp Alert Preview + Button */}
+              <div className="bg-[#14161A] border-2 border-[#FFFFFF] rounded-[6px] p-4 space-y-3">
+                <div>
+                  <div className="text-[16px] font-bold uppercase tracking-wide text-[#F6F3EC] mb-1">
+                    WhatsApp family alert message:
+                  </div>
+                  <p
+                    data-testid="whatsapp-preview"
+                    className="text-[18px] text-[#FFFFFF] leading-snug"
+                  >
+                    “{whatsappMessage}”
+                  </p>
+                </div>
 
-          <a
-            href="tel:1930"
-            onClick={handleCall1930}
-            className="min-h-[64px] w-full px-5 bg-[#14161A] text-[#F6F3EC] border-2 border-[#FFFFFF] rounded-[6px] font-bold text-[20px] inline-flex items-center justify-center gap-2 hover:bg-[#2A2E36]"
-          >
-            <PhoneCall className="w-5 h-5" strokeWidth={2} />
-            Call 1930
-          </a>
+                <button
+                  type="button"
+                  onClick={handleWhatsAppAlert}
+                  aria-label="Send WhatsApp family alert message"
+                  className="min-h-[64px] w-full px-5 py-3 bg-[#FFFFFF] text-[#14161A] border-2 border-[#FFFFFF] rounded-[6px] font-bold text-[20px] inline-flex items-center justify-center gap-2.5 hover:bg-[#F6F3EC]"
+                >
+                  <MessageSquare className="w-5 h-5 shrink-0" strokeWidth={2} />
+                  WhatsApp family alert
+                </button>
+              </div>
 
-          <button
-            type="button"
-            onClick={dismissTakeoverToAct}
-            className="min-h-[64px] w-full px-5 bg-transparent text-[#FFFFFF] border-2 border-[#FFFFFF] rounded-[6px] font-bold text-[20px] hover:bg-[#14161A]"
-          >
-            Not a scam? Dismiss
-          </button>
+              <a
+                href="tel:1930"
+                onClick={handleCall1930}
+                aria-label="Call 1930 to report financial cyber fraud or money lost"
+                className="min-h-[64px] w-full px-5 py-3 bg-[#14161A] text-[#F6F3EC] border-2 border-[#FFFFFF] rounded-[6px] font-bold text-[20px] inline-flex items-center justify-center gap-2.5 text-center hover:bg-[#2A2E36]"
+              >
+                <PhoneCall className="w-5 h-5 shrink-0" strokeWidth={2} />
+                Call 1930 — Report financial cyber fraud or money lost
+              </a>
+            </div>
+
+            {/* Secondary, less prominent Dismiss action to prevent accidental dismissal */}
+            <div className="pt-3 border-t-2 border-[#FFFFFF] flex justify-center md:justify-end">
+              <button
+                type="button"
+                onClick={dismissTakeoverToAct}
+                aria-label="Not a scam? Dismiss warning and go to Act"
+                className="min-h-[48px] px-4 py-2 bg-transparent text-[#FFFFFF] border-2 border-[#FFFFFF] rounded-[6px] font-bold text-[18px] underline underline-offset-4 hover:bg-[#14161A]"
+              >
+                Not a scam? Dismiss
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
