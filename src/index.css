@@ -1,0 +1,79 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+
+  html,
+  body {
+    background-color: #F6F3EC;
+    color: #14161A;
+    font-family: 'Atkinson Hyperlegible', system-ui, -apple-system, sans-serif;
+    font-size: 20px;
+    line-height: 1.5;
+    overflow-x: hidden;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 3px solid #14161A;
+    outline-offset: 2px;
+  }
+}
+
+/* Slow-ease 4s breathing animation for Takeover outline circle */
+@keyframes takeoverBreathe {
+
+  0%,
+  100% {
+    transform: scale(0.86);
+  }
+
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+.takeover-breathe {
+  animation: takeoverBreathe 4s ease-in-out infinite;
+}
+
+.takeover-root button:focus-visible,
+.takeover-root a:focus-visible {
+  outline: 3px solid #FFFFFF;
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .takeover-breathe {
+    animation: none !important;
+  }
+
+  .ring-transition {
+    transition: none !important;
+  }
+}
+
+@media print {
+  body {
+    background-color: #FFFFFF !important;
+    color: #14161A !important;
+    font-size: 14px !important;
+  }
+
+  [data-no-print='true'] {
+    display: none !important;
+  }
+
+  [data-print-receipt='true'] {
+    border: 2px solid #14161A !important;
+    padding: 16px !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
