@@ -4,26 +4,23 @@ export default {
   theme: {
     extend: {
       colors: {
-        paper: '#F6F3EC',
-        panel: '#FFFFFF',
-        ink: '#14161A',
-        muted: '#4A4F58',
-        stop: '#C8201B',
-        careful: '#B26A00',
-        safe: '#17693F',
+        navy: {
+          950: '#040812',
+          900: '#070D1C',
+          850: '#0A1224',
+          800: '#0F192E',
+          700: '#16233F',
+        },
+        cyber: {
+          cyan: '#22D3EE',
+          teal: '#14B8A6',
+          amber: '#F59E0B',
+          red: '#EF4444',
+        },
       },
       fontFamily: {
-        sans: ['"Atkinson Hyperlegible"', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+        sans: ['"Atkinson Hyperlegible"', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
         mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
-      },
-      borderRadius: {
-        DEFAULT: '6px',
-        sm: '4px',
-        md: '6px',
-        lg: '6px',
-        xl: '6px',
-        '2xl': '6px',
-        '3xl': '6px',
       },
     },
   },

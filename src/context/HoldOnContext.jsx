@@ -13,200 +13,499 @@ import {
   sanitizeForAI,
   splitTextToSegments,
 } from '../engine/detectionEngine';
+import {
+  CALLER_CLASSIFICATIONS,
+  evaluateCallerReputation,
+  normalizePhoneNumber,
+} from '../engine/callerReputationEngine';
+import {
+  decideAgenticIntervention,
+  INTERVENTION_LEVELS,
+  SESSION_STATES,
+} from '../engine/agenticDecisionEngine';
 import { DEMO_CALL_UTTERANCES } from '../data/demoScenarios';
+import { LANGUAGES } from '../data/localization';
 import { checkBackendHealth, requestContextualAnalysis } from '../services/api';
 import {
-  clearFamilyCodeword,
+  clearAllStoredData,
+  DEFAULT_PREFS,
+  DEFAULT_STATS,
+  loadActivityStats,
+  loadAllowlist,
+  loadBlocklist,
   loadFamilyCodeword,
-  loadSpeechLang,
+  loadNumberHistory,
+  loadPrefs,
+  loadTrustedContacts,
+  loadUserCorrections,
+  loadUserReports,
+  saveActivityStats,
+  saveAllowlist,
+  saveBlocklist,
   saveFamilyCodeword,
-  saveSpeechLang,
+  saveNumberHistory,
+  savePrefs,
+  saveTrustedContacts,
+  saveUserCorrections,
+  saveUserReports,
 } from '../services/storage';
+import {
+  fetchAndroidContacts,
+  getNativeCapabilities,
+  isAndroidNative,
+  startNativeSpeechMonitoring,
+  stopNativeSpeechMonitoring,
+  syncListsToAndroid,
+} from '../services/nativeBridge';
 
 const HoldOnContext = createContext(null);
 
-export const TABS = {
-  LISTEN: 'listen',
-  ACT: 'act',
-  RECEIPT: 'receipt',
-  PRACTICE: 'practice',
-  ABOUT: 'about',
+export const NAV_PAGES = {
+  HOME: 'home',
+  CALL_SHIELD: 'call-shield',
+  MESSAGE_SHIELD: 'message-shield',
+  LINK_SCANNER: 'link-scanner',
+  TRUSTED_CIRCLE: 'trusted-circle',
+  RECOVERY: 'recovery',
+  PRACTICE_LAB: 'practice-lab',
+  ACTIVITY: 'activity',
+  PRIVACY_SETTINGS: 'privacy-settings',
 };
 
 function inferScamType(analysis) {
   const t = analysis.detected_tactics;
-  if (t.authority.detected && (t.isolation.detected || t.secrecy.detected) && t.urgency.detected) {
-    return 'Impersonation / Digital Arrest Pattern';
+  if (t.authority?.detected && (t.isolation?.detected || t.secrecy?.detected) && (t.urgency?.detected || t.threats?.detected)) {
+    return 'Digital Arrest / Authority Impersonation';
   }
-  if (t.money_data.detected && t.authority.detected) {
-    return 'Fake Authority + Money / OTP Request';
+  if (t.personal_data?.detected && t.authority?.detected) {
+    return 'Fake Authority + OTP / Remote Access';
   }
-  if (t.money_data.detected) {
-    return 'OTP / Remote Access / Transfer Request';
+  if (t.money?.detected || t.personal_data?.detected) {
+    return 'Financial / Credential Harvesting Attempt';
   }
-  if (t.authority.detected || t.urgency.detected) {
-    return 'Authority / Urgency Pressure Pattern';
+  if (t.authority?.detected || t.threats?.detected || t.urgency?.detected) {
+    return 'Coercive Pressure Call';
   }
-  if (analysis.evidence.length > 0) {
-    return 'Suspicious Manipulation Pattern';
+  if (analysis.evidence?.length > 0) {
+    return 'Suspicious Conversation Signals';
   }
-  return 'No Scam Tactics Detected';
-}
-
-function formatStageLabel(stageId) {
-  if (!stageId || stageId === 'NONE') return 'None';
-  const found = PLAYBOOK_STAGES.find((s) => s.id === stageId);
-  return found ? found.title : stageId;
+  return 'No Scam Indicators Observed';
 }
 
 export function HoldOnProvider({ children }) {
-  const [activeTab, setActiveTab] = useState(TABS.LISTEN);
+  const [activePage, setActivePage] = useState(NAV_PAGES.HOME);
+  const [prefs, setPrefs] = useState(() => loadPrefs());
 
-  // Plain status: 'idle' | 'listening' | 'demo'
-  const [sessionMode, setSessionMode] = useState('idle');
+  // Reliable State Machine:
+  // IDLE -> INCOMING_CALL -> NUMBER_CHECK -> CALL_ACTIVE -> MONITORING -> RISK_WARNING -> TAKEOVER -> SESSION_SUMMARY
+  const [sessionState, setSessionState] = useState(SESSION_STATES.IDLE);
+  const [monitoringSource, setMonitoringSource] = useState('none'); // 'none' | 'mic' | 'demo' | 'text'
+
+  // Incoming Call & Caller Intelligence (Score A)
+  const [deviceContacts, setDeviceContacts] = useState([]);
+  const [trustedContacts, setTrustedContacts] = useState(() => loadTrustedContacts());
+  const [blocklist, setBlocklist] = useState(() => loadBlocklist());
+  const [allowlist, setAllowlist] = useState(() => loadAllowlist());
+  const [userReports, setUserReports] = useState(() => loadUserReports());
+  const [userCorrections, setUserCorrections] = useState(() => loadUserCorrections());
+  const [numberHistory, setNumberHistory] = useState(() => loadNumberHistory());
+  const [activeCallerReport, setActiveCallerReport] = useState(null);
+
+  // Conversation Monitoring (Score B)
   const [segments, setSegments] = useState([]);
   const [interimTranscript, setInterimTranscript] = useState('');
+  const [isPaused, setIsPaused] = useState(false);
   const [sessionStartedAt, setSessionStartedAt] = useState(null);
   const [pressurePeak, setPressurePeak] = useState(0);
-
-  // Speech recognition state
-  const [speechLang, setSpeechLangState] = useState(() => loadSpeechLang());
-  const [speechSupported, setSpeechSupported] = useState(true);
-  const [micPermission, setMicPermission] = useState('prompt'); // 'granted' | 'denied' | 'prompt' | 'unsupported'
-  const [micUnavailableNote, setMicUnavailableNote] = useState(false);
-
-  // Demo playback state
   const [demoIndex, setDemoIndex] = useState(0);
+  const [speechNotice, setSpeechNotice] = useState('');
 
-  // Takeover state
+  // Takeover
   const [takeoverOpen, setTakeoverOpen] = useState(false);
-  const [takeoverDismissedInSession, setTakeoverDismissedInSession] = useState(false);
+  const [takeoverDismissedForSession, setTakeoverDismissedForSession] = useState(false);
 
-  // Receipt (kept strictly in memory only)
+  // Better Scam Receipt (in-memory only)
   const [lastReceipt, setLastReceipt] = useState(null);
-  const [callerNumber, setCallerNumber] = useState('');
+  const [receiptNotes, setReceiptNotes] = useState('');
 
-  // Act tab states (Family Codeword in localStorage; 10-min timer in memory)
+  // Shared URL/Message handoff
+  const [sharedMessageInput, setSharedMessageInput] = useState('');
+  const [sharedUrlInput, setSharedUrlInput] = useState('');
+
+  // Trusted Circle Codeword
   const [familyCodeword, setFamilyCodewordState] = useState(() => loadFamilyCodeword());
-  const [calmSecondsLeft, setCalmSecondsLeft] = useState(600);
-  const [calmRunning, setCalmRunning] = useState(false);
-  const [checkedCallbackSteps, setCheckedCallbackSteps] = useState([]);
 
-  // Optional backend health & Gemini contextual next move
+  // Genuine Activity Stats (never fabricated)
+  const [activityStats, setActivityStats] = useState(() => loadActivityStats());
+
+  // Native Android & Backend Status
+  const [nativeCaps, setNativeCaps] = useState(() => getNativeCapabilities());
   const [backendStatus, setBackendStatus] = useState({ status: 'checking', geminiConfigured: false });
   const [aiNextMove, setAiNextMove] = useState('');
 
   const recognitionRef = useRef(null);
-  const activeModeRef = useRef('idle');
-  const previousAnalysisRef = useRef(null);
+  const monitoringSourceRef = useRef('none');
+  const isPausedRef = useRef(false);
+  const prevAnalysisRef = useRef(null);
   const lastAiKeyRef = useRef('');
+  const recordedHighRiskRef = useRef(false);
+  const recordedTakeoverRef = useRef(false);
 
   useEffect(() => {
-    activeModeRef.current = sessionMode;
-  }, [sessionMode]);
+    monitoringSourceRef.current = monitoringSource;
+  }, [monitoringSource]);
 
-  // Check speech capability & backend health
   useEffect(() => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setSpeechSupported(false);
-      setMicPermission('unsupported');
-      setMicUnavailableNote(true);
-    } else if (navigator.permissions?.query) {
-      navigator.permissions
-        .query({ name: 'microphone' })
-        .then((res) => {
-          setMicPermission(res.state);
-          if (res.state === 'denied') setMicUnavailableNote(true);
-          res.onchange = () => {
-            setMicPermission(res.state);
-            setMicUnavailableNote(res.state === 'denied');
-          };
-        })
-        .catch(() => {});
-    }
+    isPausedRef.current = isPaused;
+  }, [isPaused]);
 
-    checkBackendHealth().then(setBackendStatus);
+  const recordStatEvent = useCallback((updater, activityEntry = null) => {
+    setActivityStats((prev) => {
+      const next = updater(prev);
+      if (activityEntry) {
+        next.recentActivity = [
+          { id: `act-${Date.now()}`, timestamp: new Date().toISOString(), ...activityEntry },
+          ...(prev.recentActivity || []),
+        ].slice(0, 20);
+      }
+      saveActivityStats(next);
+      return next;
+    });
   }, []);
 
-  // 10-minute calm-down timer
-  useEffect(() => {
-    if (!calmRunning || calmSecondsLeft <= 0) {
-      if (calmSecondsLeft <= 0 && calmRunning) setCalmRunning(false);
-      return;
+  // Combined contacts = trusted contacts + device contacts (if Android READ_CONTACTS granted)
+  const combinedContacts = useMemo(() => {
+    const merged = [...trustedContacts];
+    for (const dc of deviceContacts) {
+      if (!merged.some((m) => normalizePhoneNumber(m.phone) === normalizePhoneNumber(dc.phone))) {
+        merged.push(dc);
+      }
     }
-    const timer = setTimeout(() => setCalmSecondsLeft((s) => s - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [calmRunning, calmSecondsLeft]);
+    return merged;
+  }, [trustedContacts, deviceContacts]);
 
-  // Core analysis — returns idle blank state when sessionMode === 'idle'
-  const rawAnalysis = useMemo(() => {
-    if (sessionMode === 'idle') {
-      previousAnalysisRef.current = null;
+  // Sync blocklist/allowlist/reports/corrections to Android CallScreeningService storage
+  useEffect(() => {
+    syncListsToAndroid({ blocklist, allowlist, reports: userReports, corrections: userCorrections });
+  }, [blocklist, allowlist, userReports, userCorrections]);
+
+  // Initial health & native caps check
+  useEffect(() => {
+    checkBackendHealth().then(setBackendStatus);
+    const caps = getNativeCapabilities();
+    setNativeCaps(caps);
+    if (caps.isAndroid && caps.contactsPermission === 'granted') {
+      setDeviceContacts(fetchAndroidContacts());
+    }
+  }, []);
+
+  const refreshNativeStatus = useCallback(() => {
+    const caps = getNativeCapabilities();
+    setNativeCaps(caps);
+    if (caps.isAndroid && caps.contactsPermission === 'granted') {
+      setDeviceContacts(fetchAndroidContacts());
+    }
+  }, []);
+
+  // Update preferences
+  const updatePrefs = useCallback((patch) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      savePrefs(next);
+      return next;
+    });
+  }, []);
+
+  // Speak short voice guidance in Elderly Mode when enabled
+  const speakGuidance = useCallback(
+    (text) => {
+      if (!prefs.elderlyMode || typeof window === 'undefined' || !window.speechSynthesis) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        const langObj = LANGUAGES.find((l) => l.id === prefs.uiLang);
+        utter.lang = langObj?.speechLang || 'en-IN';
+        utter.rate = 0.92;
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Ignore TTS failure
+      }
+    },
+    [prefs.elderlyMode, prefs.uiLang]
+  );
+
+  // Score A: Check a phone number (used by Incoming Call, Manual Search, and CallScreeningService)
+  const checkPhoneNumber = useCallback(
+    (rawNumber, { isIncomingCall = false } = {}) => {
+      setSessionState(isIncomingCall ? SESSION_STATES.INCOMING_CALL : SESSION_STATES.NUMBER_CHECK);
+      const result = evaluateCallerReputation(rawNumber, {
+        contacts: combinedContacts,
+        blocklist,
+        allowlist,
+        userReports,
+        userCorrections,
+      });
+      setActiveCallerReport(result);
+
+      if (prefs.retainNumberHistory && result.normalizedNumber) {
+        setNumberHistory((prev) => {
+          const entry = {
+            id: `nh-${Date.now()}`,
+            number: result.normalizedNumber,
+            classification: result.classification,
+            checkedAt: result.checkedAt,
+            isIncomingCall,
+          };
+          const next = [entry, ...prev].slice(0, 30);
+          saveNumberHistory(next);
+          return next;
+        });
+      }
+
+      const isSuspicious =
+        result.classification === CALLER_CLASSIFICATIONS.HIGH_RISK_NUMBER ||
+        result.classification === CALLER_CLASSIFICATIONS.POTENTIALLY_SUSPICIOUS;
+
+      recordStatEvent(
+        (prev) => ({
+          ...prev,
+          callsChecked: prev.callsChecked + 1,
+          suspiciousCallers: prev.suspiciousCallers + (isSuspicious ? 1 : 0),
+        }),
+        {
+          type: 'caller_check',
+          label: `${isIncomingCall ? 'Incoming' : 'Manual'} check: ${result.normalizedNumber || 'Unknown'} (${result.classification})`,
+        }
+      );
+
+      if (isIncomingCall && isSuspicious) {
+        speakGuidance(`Warning. Incoming caller classified as ${result.classification}.`);
+      }
+
+      return result;
+    },
+    [combinedContacts, blocklist, allowlist, userReports, userCorrections, prefs.retainNumberHistory, recordStatEvent, speakGuidance]
+  );
+
+  // Caller List Actions
+  const addToBlocklist = useCallback((phone, note = 'Blocked by user') => {
+    const norm = normalizePhoneNumber(phone);
+    if (!norm) return;
+    setBlocklist((prev) => {
+      if (prev.some((b) => normalizePhoneNumber(b.phone) === norm)) return prev;
+      const next = [{ phone: norm, note, addedAt: new Date().toISOString() }, ...prev];
+      saveBlocklist(next);
+      return next;
+    });
+  }, []);
+
+  const removeFromBlocklist = useCallback((phone) => {
+    const norm = normalizePhoneNumber(phone);
+    setBlocklist((prev) => {
+      const next = prev.filter((b) => normalizePhoneNumber(b.phone) !== norm);
+      saveBlocklist(next);
+      return next;
+    });
+  }, []);
+
+  const addToAllowlist = useCallback((phone, label = 'Trusted', verifiedEvidence = '') => {
+    const norm = normalizePhoneNumber(phone);
+    if (!norm) return;
+    setAllowlist((prev) => {
+      const filtered = prev.filter((a) => normalizePhoneNumber(a.phone) !== norm);
+      const next = [{ phone: norm, label, verifiedEvidence, addedAt: new Date().toISOString() }, ...filtered];
+      saveAllowlist(next);
+      return next;
+    });
+  }, []);
+
+  const reportSuspiciousNumber = useCallback(
+    (phone, reason = 'Reported suspicious by user') => {
+      const norm = normalizePhoneNumber(phone);
+      if (!norm) return;
+      setUserReports((prev) => {
+        const next = [{ phone: norm, reason, timestamp: new Date().toISOString() }, ...prev];
+        saveUserReports(next);
+        return next;
+      });
+      // Re-evaluate if currently selected
+      setTimeout(() => checkPhoneNumber(norm, { isIncomingCall: false }), 50);
+    },
+    [checkPhoneNumber]
+  );
+
+  const correctCallerClassification = useCallback(
+    (phone, classification, note = 'User correction') => {
+      const norm = normalizePhoneNumber(phone);
+      if (!norm) return;
+      setUserCorrections((prev) => {
+        const next = {
+          ...prev,
+          [norm]: { classification, note, updatedAt: new Date().toISOString() },
+        };
+        saveUserCorrections(next);
+        return next;
+      });
+      setTimeout(() => checkPhoneNumber(norm, { isIncomingCall: false }), 50);
+    },
+    [checkPhoneNumber]
+  );
+
+  // Score B: Conversation analysis (only active when monitoringSource !== 'none')
+  const isMonitoringActive = monitoringSource !== 'none';
+  const conversationAnalysis = useMemo(() => {
+    if (!isMonitoringActive) {
+      prevAnalysisRef.current = null;
       return analyzeConversation([], null);
     }
-    const res = analyzeConversation(segments, previousAnalysisRef.current);
-    previousAnalysisRef.current = res;
+    const res = analyzeConversation(segments, prevAnalysisRef.current);
+    prevAnalysisRef.current = res;
     return res;
-  }, [segments, sessionMode]);
+  }, [segments, isMonitoringActive]);
 
-  // Track peak pressure & auto-build Receipt in memory during active Listen or Demo
+  // Agentic Safety Decision Engine combining Score A + Score B
+  const agenticDecision = useMemo(
+    () =>
+      decideAgenticIntervention({
+        callerReputation: activeCallerReport,
+        conversationAnalysis,
+        preferences: prefs,
+      }),
+    [activeCallerReport, conversationAnalysis, prefs]
+  );
+
+  // Update Receipt & Stats while monitoring is active
   useEffect(() => {
-    if (sessionMode === 'idle' || segments.length === 0) return;
+    if (!isMonitoringActive || segments.length === 0) return;
 
-    const currentPeak = Math.max(pressurePeak, rawAnalysis.risk_score);
-    if (currentPeak !== pressurePeak) {
-      setPressurePeak(currentPeak);
+    const peak = Math.max(pressurePeak, conversationAnalysis.risk_score);
+    if (peak !== pressurePeak) setPressurePeak(peak);
+
+    if (conversationAnalysis.risk_score >= 7 && !recordedHighRiskRef.current) {
+      recordedHighRiskRef.current = true;
+      recordStatEvent(
+        (prev) => ({
+          ...prev,
+          highRiskConversations: prev.highRiskConversations + 1,
+        }),
+        {
+          type: 'high_risk_call',
+          label: `High-risk conversation detected (${conversationAnalysis.risk_score.toFixed(1)}/10)`,
+        }
+      );
     }
 
     const startTs = sessionStartedAt || Date.now();
-    const endTs = Date.now();
-    const durationSeconds = Math.max(1, Math.round((endTs - startTs) / 1000));
-
-    const tacticsDetected = Object.values(rawAnalysis.detected_tactics)
+    const durationSeconds = Math.max(1, Math.round((Date.now() - startTs) / 1000));
+    const tacticsList = Object.values(conversationAnalysis.detected_tactics)
       .filter((t) => t.detected)
-      .map((t) => (t.id === 'money_data' ? 'Money or data' : t.label));
+      .map((t) => t.label);
 
-    const keyPhrases = [];
-    for (const ev of rawAnalysis.evidence) {
-      if (!keyPhrases.includes(ev.phrase)) {
-        keyPhrases.push(ev.phrase);
-      }
-      if (keyPhrases.length >= 6) break;
-    }
+    const stageObj = PLAYBOOK_STAGES.find((s) => s.id === conversationAnalysis.current_playbook_stage);
 
     setLastReceipt({
+      id: `rcpt-${startTs}`,
       dateTime: new Date(startTs).toLocaleString(),
       durationSeconds,
-      source: sessionMode === 'demo' ? 'Demo call' : 'Live check',
-      scamType: inferScamType(rawAnalysis),
-      highestStep: formatStageLabel(rawAnalysis.current_playbook_stage),
-      tacticsDetected,
-      keyPhrases,
-      pressurePeak: currentPeak,
+      source: monitoringSource === 'demo' ? 'Demo Call Simulation' : monitoringSource === 'mic' ? 'Speakerphone Monitor' : 'Text Check',
+      callerNumber: activeCallerReport?.normalizedNumber || 'Not entered',
+      callerClassification: activeCallerReport?.classification || CALLER_CLASSIFICATIONS.UNKNOWN_NUMBER,
+      callerEvidence: activeCallerReport?.evidence || ['No caller number checked in this session.'],
+      conversationRiskScore: conversationAnalysis.risk_score,
+      pressurePeak: peak,
+      scamType: inferScamType(conversationAnalysis),
+      highestStep: stageObj ? stageObj.title : 'None',
+      tacticsDetected: tacticsList,
+      suspiciousPhrases: conversationAnalysis.evidence.map((e) => ({
+        phrase: e.phrase,
+        tactic: e.tacticLabel,
+        explanation: e.explanation,
+      })),
+      timeline: conversationAnalysis.evidence.map((e) => ({
+        sequence: e.sequence,
+        tactic: e.tacticLabel,
+        phrase: e.phrase,
+        contribution: e.risk_contribution,
+        timestamp: e.timestamp,
+      })),
+      recommendedSteps: agenticDecision.recommendedActions,
     });
-  }, [sessionMode, segments, rawAnalysis, pressurePeak, sessionStartedAt]);
+  }, [
+    isMonitoringActive,
+    segments,
+    conversationAnalysis,
+    pressurePeak,
+    sessionStartedAt,
+    monitoringSource,
+    activeCallerReport,
+    agenticDecision.recommendedActions,
+    recordStatEvent,
+  ]);
 
-  // Optional Gemini contextual next move when configured & active
+  // State Machine Transition to RISK_WARNING / TAKEOVER
   useEffect(() => {
-    if (sessionMode === 'idle' || segments.length === 0 || !backendStatus.geminiConfigured) {
+    if (!isMonitoringActive || segments.length === 0) return;
+    if (
+      (agenticDecision.level === INTERVENTION_LEVELS.CRITICAL || conversationAnalysis.hard_stop) &&
+      !takeoverDismissedForSession
+    ) {
+      if (agenticDecision.shouldTriggerTakeover && !takeoverOpen) {
+        setTakeoverOpen(true);
+        setSessionState(SESSION_STATES.TAKEOVER);
+        try {
+          navigator.vibrate?.([250, 120, 250]);
+        } catch {
+          // Ignore
+        }
+        if (!recordedTakeoverRef.current) {
+          recordedTakeoverRef.current = true;
+          recordStatEvent(
+            (prev) => ({
+              ...prev,
+              interventionsTriggered: prev.interventionsTriggered + 1,
+            }),
+            { type: 'takeover', label: 'HANG UP takeover intervention triggered' }
+          );
+          speakGuidance('Warning. High scam risk detected. Hang up and verify independently.');
+        }
+      }
+    } else if (agenticDecision.level === INTERVENTION_LEVELS.HIGH || agenticDecision.level === INTERVENTION_LEVELS.MEDIUM) {
+      if (sessionState !== SESSION_STATES.TAKEOVER) {
+        setSessionState(SESSION_STATES.RISK_WARNING);
+      }
+    }
+  }, [
+    isMonitoringActive,
+    segments.length,
+    agenticDecision,
+    conversationAnalysis.hard_stop,
+    takeoverDismissedForSession,
+    takeoverOpen,
+    sessionState,
+    recordStatEvent,
+    speakGuidance,
+  ]);
+
+  // Optional Gemini contextual next move
+  useEffect(() => {
+    if (!isMonitoringActive || segments.length === 0 || !prefs.optionalAiEnabled || !backendStatus.geminiConfigured) {
       setAiNextMove('');
       return;
     }
-    const key = `${segments.length}:${rawAnalysis.risk_score}`;
+    const key = `${segments.length}:${conversationAnalysis.risk_score}`;
     if (lastAiKeyRef.current === key) return;
 
     const timer = setTimeout(async () => {
       lastAiKeyRef.current = key;
       const joined = segments.map((s) => s.text).join(' ');
-      const activeTactics = Object.values(rawAnalysis.detected_tactics)
+      const activeTactics = Object.values(conversationAnalysis.detected_tactics)
         .filter((t) => t.detected)
         .map((t) => t.label);
       const res = await requestContextualAnalysis({
         transcriptSummary: sanitizeForAI(joined),
         detectedTactics: activeTactics,
-        currentStage: rawAnalysis.current_playbook_stage,
-        localScore: rawAnalysis.risk_score,
+        currentStage: conversationAnalysis.current_playbook_stage,
+        localScore: conversationAnalysis.risk_score,
       });
       if (res?.available && res.possibleNextMove) {
         setAiNextMove(res.possibleNextMove);
@@ -215,32 +514,18 @@ export function HoldOnProvider({ children }) {
 
     return () => clearTimeout(timer);
   }, [
-    sessionMode,
+    isMonitoringActive,
     segments,
-    rawAnalysis.risk_score,
-    rawAnalysis.current_playbook_stage,
-    rawAnalysis.detected_tactics,
+    prefs.optionalAiEnabled,
     backendStatus.geminiConfigured,
+    conversationAnalysis.risk_score,
+    conversationAnalysis.current_playbook_stage,
+    conversationAnalysis.detected_tactics,
   ]);
 
-  // Trigger Takeover when hard_stop or pressure >= 7 while Listen or Demo is active
-  const triggerTakeover = useCallback(() => {
-    setTakeoverOpen(true);
-    try {
-      navigator.vibrate?.([250, 120, 250]);
-    } catch {
-      // Ignore vibration errors
-    }
-  }, []);
-
-  useEffect(() => {
-    if (sessionMode === 'idle' || segments.length === 0 || takeoverDismissedInSession) return;
-    if (rawAnalysis.hard_stop || rawAnalysis.risk_score >= 7) {
-      triggerTakeover();
-    }
-  }, [sessionMode, segments.length, rawAnalysis.hard_stop, rawAnalysis.risk_score, takeoverDismissedInSession, triggerTakeover]);
-
-  const stopSpeechRecognition = useCallback(() => {
+  // Stop speech engines safely
+  const stopAllSpeech = useCallback(() => {
+    stopNativeSpeechMonitoring();
     if (recognitionRef.current) {
       try {
         recognitionRef.current.onend = null;
@@ -250,40 +535,62 @@ export function HoldOnProvider({ children }) {
       }
       recognitionRef.current = null;
     }
+    setInterimTranscript('');
   }, []);
 
-  // Reset active session cleanly back to Idle ("--")
-  const stopAndResetToIdle = useCallback(() => {
-    stopSpeechRecognition();
-    setSessionMode('idle');
-    setSegments([]);
-    setInterimTranscript('');
-    setDemoIndex(0);
-    setPressurePeak(0);
-    setSessionStartedAt(null);
-    setTakeoverDismissedInSession(false);
-    setAiNextMove('');
-    previousAnalysisRef.current = null;
-    lastAiKeyRef.current = '';
-  }, [stopSpeechRecognition]);
+  // Reset entire active session cleanly (never gets stuck)
+  const resetSession = useCallback(
+    (toSummary = false) => {
+      stopAllSpeech();
+      setMonitoringSource('none');
+      setSegments([]);
+      setIsPaused(false);
+      setDemoIndex(0);
+      setPressurePeak(0);
+      setSessionStartedAt(null);
+      setTakeoverOpen(false);
+      setTakeoverDismissedForSession(false);
+      setAiNextMove('');
+      setSpeechNotice('');
+      recordedHighRiskRef.current = false;
+      recordedTakeoverRef.current = false;
+      prevAnalysisRef.current = null;
+      lastAiKeyRef.current = '';
+      setSessionState(toSummary && lastReceipt ? SESSION_STATES.SESSION_SUMMARY : SESSION_STATES.IDLE);
+    },
+    [stopAllSpeech, lastReceipt]
+  );
 
-  // Start Live Microphone Listening
-  const startListening = useCallback(async () => {
-    stopSpeechRecognition();
+  // Explicit speakerphone monitoring activation
+  const startSpeakerphoneMonitoring = useCallback(async () => {
+    stopAllSpeech();
     setSegments([]);
-    setInterimTranscript('');
+    setIsPaused(false);
     setDemoIndex(0);
     setPressurePeak(0);
     setSessionStartedAt(Date.now());
-    setTakeoverDismissedInSession(false);
-    setAiNextMove('');
+    setTakeoverDismissedForSession(false);
+    setSpeechNotice('');
+    recordedHighRiskRef.current = false;
+    recordedTakeoverRef.current = false;
+    setMonitoringSource('mic');
+    setSessionState(SESSION_STATES.MONITORING);
 
+    // On Android APK, use native SpeechRecognizer + MonitoringForegroundService
+    if (isAndroidNative()) {
+      const started = startNativeSpeechMonitoring(prefs.speechLang || 'en-IN');
+      if (started) {
+        setSpeechNotice('Put the call on speakerphone. Android foreground monitoring is active.');
+        return;
+      }
+    }
+
+    // Browser Web Speech API fallback
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      setSpeechSupported(false);
-      setMicPermission('unsupported');
-      setMicUnavailableNote(true);
-      setSessionMode('listening');
+      setSpeechNotice(
+        'Live browser speech recognition is unavailable here. Use the paste-transcript input below or run the Demo Call.'
+      );
       return;
     }
 
@@ -291,23 +598,21 @@ export function HoldOnProvider({ children }) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         stream.getTracks().forEach((track) => track.stop());
-        setMicPermission('granted');
-        setMicUnavailableNote(false);
       } catch {
-        setMicPermission('denied');
-        setMicUnavailableNote(true);
-        setSessionMode('listening');
+        setSpeechNotice(
+          'Microphone permission was denied. Put text in the paste-transcript input below—local analysis works without mic access.'
+        );
         return;
       }
     }
 
-    setSessionMode('listening');
     const recognition = new SpeechRecognition();
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = speechLang || 'en-IN';
+    recognition.lang = prefs.speechLang || 'en-IN';
 
     recognition.onresult = (event) => {
+      if (isPausedRef.current) return;
       let interim = '';
       const finalized = [];
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
@@ -333,17 +638,18 @@ export function HoldOnProvider({ children }) {
 
     recognition.onerror = (event) => {
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        setMicPermission('denied');
-        setMicUnavailableNote(true);
+        setSpeechNotice('Microphone blocked. You can continue using pasted transcript text below.');
+      } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
+        setSpeechNotice(`Speech recognition notice (${event.error}). Paste fallback remains active.`);
       }
     };
 
     recognition.onend = () => {
-      if (activeModeRef.current === 'listening') {
+      if (monitoringSourceRef.current === 'mic' && !isPausedRef.current) {
         try {
           recognition.start();
         } catch {
-          // Ignore restart race
+          // Ignore
         }
       }
     };
@@ -352,38 +658,62 @@ export function HoldOnProvider({ children }) {
     try {
       recognition.start();
     } catch {
-      setMicUnavailableNote(true);
+      setSpeechNotice('Could not start microphone recognition. Use paste-transcript input below.');
     }
-  }, [speechLang, stopSpeechRecognition]);
+  }, [prefs.speechLang, stopAllSpeech]);
 
-  // Paste-text fallback check (activates Listening check mode without needing mic)
-  const checkPastedText = useCallback(
+  const togglePauseMonitoring = useCallback(() => {
+    setIsPaused((prev) => {
+      const next = !prev;
+      if (next) {
+        stopAllSpeech();
+      } else if (monitoringSourceRef.current === 'mic') {
+        if (isAndroidNative()) {
+          startNativeSpeechMonitoring(prefs.speechLang || 'en-IN');
+        } else if (recognitionRef.current) {
+          try {
+            recognitionRef.current.start();
+          } catch {
+            // Ignore
+          }
+        }
+      }
+      return next;
+    });
+  }, [prefs.speechLang, stopAllSpeech]);
+
+  const analyzeTranscriptText = useCallback(
     (rawText) => {
       const parsed = splitTextToSegments(rawText);
       if (parsed.length === 0) return;
-      if (sessionMode === 'idle' || sessionMode === 'demo') {
-        stopSpeechRecognition();
+      if (!isMonitoringActive) {
+        stopAllSpeech();
         setSessionStartedAt(Date.now());
         setPressurePeak(0);
-        setTakeoverDismissedInSession(false);
-        setDemoIndex(0);
-        setSessionMode('listening');
+        setTakeoverDismissedForSession(false);
+        recordedHighRiskRef.current = false;
+        recordedTakeoverRef.current = false;
+        setMonitoringSource('text');
+        setSessionState(SESSION_STATES.MONITORING);
         setSegments(parsed);
       } else {
         setSegments((prev) => [...prev, ...parsed]);
       }
     },
-    [sessionMode, stopSpeechRecognition]
+    [isMonitoringActive, stopAllSpeech]
   );
 
   // Demo Call playback
-  const startDemo = useCallback(() => {
-    stopSpeechRecognition();
-    setTakeoverDismissedInSession(false);
-    setAiNextMove('');
+  const startDemoCall = useCallback(() => {
+    stopAllSpeech();
+    setTakeoverDismissedForSession(false);
+    setIsPaused(false);
     setPressurePeak(0);
     setSessionStartedAt(Date.now());
-    setSessionMode('demo');
+    recordedHighRiskRef.current = false;
+    recordedTakeoverRef.current = false;
+    setMonitoringSource('demo');
+    setSessionState(SESSION_STATES.MONITORING);
     const first = DEMO_CALL_UTTERANCES[0];
     setSegments([
       {
@@ -395,14 +725,13 @@ export function HoldOnProvider({ children }) {
       },
     ]);
     setDemoIndex(1);
-    setActiveTab(TABS.LISTEN);
-  }, [stopSpeechRecognition]);
+    setActivePage(NAV_PAGES.CALL_SHIELD);
+  }, [stopAllSpeech]);
 
   useEffect(() => {
-    if (sessionMode !== 'demo' || takeoverOpen) return;
-    if (demoIndex >= DEMO_CALL_UTTERANCES.length) {
-      return;
-    }
+    if (monitoringSource !== 'demo' || isPaused || takeoverOpen) return;
+    if (demoIndex >= DEMO_CALL_UTTERANCES.length) return;
+
     const timer = setTimeout(() => {
       const nextU = DEMO_CALL_UTTERANCES[demoIndex];
       setSegments((prev) => [
@@ -419,91 +748,185 @@ export function HoldOnProvider({ children }) {
     }, 1800);
 
     return () => clearTimeout(timer);
-  }, [sessionMode, demoIndex, takeoverOpen]);
+  }, [monitoringSource, isPaused, takeoverOpen, demoIndex]);
 
-  // Dismiss Takeover or finish Hang-up -> reset monitor to Idle, go to Act automatically
-  const dismissTakeoverToAct = useCallback(() => {
-    setTakeoverOpen(false);
-    setTakeoverDismissedInSession(true);
-    stopAndResetToIdle();
-    setActiveTab(TABS.ACT);
-  }, [stopAndResetToIdle]);
+  const triggerManualTakeover = useCallback(() => {
+    setTakeoverOpen(true);
+    setSessionState(SESSION_STATES.TAKEOVER);
+    try {
+      navigator.vibrate?.([250, 120, 250]);
+    } catch {
+      // Ignore
+    }
+  }, []);
 
-  // Family codeword helpers
+  const dismissTakeoverToRecoveryOrCircle = useCallback(
+    (targetPage = NAV_PAGES.TRUSTED_CIRCLE) => {
+      setTakeoverOpen(false);
+      setTakeoverDismissedForSession(true);
+      resetSession(true);
+      setActivePage(targetPage);
+    },
+    [resetSession]
+  );
+
+  // Trusted Circle CRUD
+  const addTrustedContact = useCallback((contact) => {
+    setTrustedContacts((prev) => {
+      const created = {
+        id: `tc-${Date.now()}`,
+        name: contact.name.trim(),
+        phone: normalizePhoneNumber(contact.phone) || contact.phone.trim(),
+        relation: (contact.relation || 'Family').trim(),
+      };
+      const next = [...prev, created];
+      saveTrustedContacts(next);
+      return next;
+    });
+  }, []);
+
+  const removeTrustedContact = useCallback((id) => {
+    setTrustedContacts((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      saveTrustedContacts(next);
+      return next;
+    });
+  }, []);
+
   const setFamilyCodeword = useCallback((word) => {
     const clean = word.trim();
     saveFamilyCodeword(clean);
     setFamilyCodewordState(clean);
   }, []);
 
-  const clearCodeword = useCallback(() => {
-    clearFamilyCodeword();
-    setFamilyCodewordState('');
-  }, []);
-
-  const setSpeechLang = useCallback((lang) => {
-    saveSpeechLang(lang);
-    setSpeechLangState(lang);
-  }, []);
-
-  const toggleCallbackStep = useCallback((stepId) => {
-    setCheckedCallbackSteps((prev) =>
-      prev.includes(stepId) ? prev.filter((id) => id !== stepId) : [...prev, stepId]
-    );
-  }, []);
-
-  // Build plain-text emergency alert for WhatsApp family alert
   const buildFamilyAlertText = useCallback(() => {
     const tactics = lastReceipt?.tacticsDetected?.length
       ? lastReceipt.tacticsDetected.join(', ')
-      : 'high-pressure tactics';
-    return `HoldOn Live alert: I just got a suspicious call using ${tactics}. Please call me back on my regular number right now to check in.`;
-  }, [lastReceipt]);
+      : 'high-pressure manipulation';
+    const callerInfo = activeCallerReport?.normalizedNumber
+      ? ` from ${activeCallerReport.normalizedNumber}`
+      : '';
+    return `HoldOn Live Alert: I received a suspicious call${callerInfo} using ${tactics}. Please call me back on my regular number right now to verify.`;
+  }, [lastReceipt, activeCallerReport]);
 
+  // Listen to native Android events injected by MainActivity.kt
   useEffect(() => {
-    return () => stopSpeechRecognition();
-  }, [stopSpeechRecognition]);
+    window.__onHoldOnNativeEvent = (event) => {
+      if (!event || !event.type) return;
+      if (event.type === 'incoming_call') {
+        checkPhoneNumber(event.number || '', { isIncomingCall: true });
+        setActivePage(NAV_PAGES.CALL_SHIELD);
+      } else if (event.type === 'speech_partial') {
+        setInterimTranscript(event.text || '');
+      } else if (event.type === 'speech_final' && event.text) {
+        setInterimTranscript('');
+        setSegments((prev) => [
+          ...prev,
+          {
+            id: `native-mic-${Date.now()}`,
+            text: event.text,
+            timestamp: new Date().toISOString(),
+            source: 'mic',
+          },
+        ]);
+      } else if (event.type === 'speech_error') {
+        setSpeechNotice(event.message || 'Android speech input interrupted. Paste text below if needed.');
+      } else if (event.type === 'permissions_updated') {
+        refreshNativeStatus();
+      } else if (event.type === 'shared_text' && event.text) {
+        const trimmed = event.text.trim();
+        if (/^https?:\/\//i.test(trimmed)) {
+          setSharedUrlInput(trimmed);
+          setActivePage(NAV_PAGES.LINK_SCANNER);
+        } else {
+          setSharedMessageInput(trimmed);
+          setActivePage(NAV_PAGES.MESSAGE_SHIELD);
+        }
+      }
+    };
+    return () => {
+      delete window.__onHoldOnNativeEvent;
+    };
+  }, [checkPhoneNumber, refreshNativeStatus]);
+
+  const wipeAllData = useCallback(() => {
+    resetSession(false);
+    clearAllStoredData();
+    setPrefs({ ...DEFAULT_PREFS });
+    setTrustedContacts([]);
+    setBlocklist([]);
+    setAllowlist([]);
+    setUserReports([]);
+    setUserCorrections({});
+    setNumberHistory([]);
+    setFamilyCodewordState('');
+    setActiveCallerReport(null);
+    setLastReceipt(null);
+    setReceiptNotes('');
+    setActivityStats({ ...DEFAULT_STATS });
+  }, [resetSession]);
+
+  useEffect(() => () => stopAllSpeech(), [stopAllSpeech]);
 
   const value = {
-    activeTab,
-    setActiveTab,
-    sessionMode,
-    isIdle: sessionMode === 'idle',
+    activePage,
+    setActivePage,
+    prefs,
+    updatePrefs,
+    sessionState,
+    setSessionState,
+    monitoringSource,
+    isMonitoringActive,
+    isPaused,
+    combinedContacts,
+    trustedContacts,
+    addTrustedContact,
+    removeTrustedContact,
+    blocklist,
+    addToBlocklist,
+    removeFromBlocklist,
+    allowlist,
+    addToAllowlist,
+    userReports,
+    reportSuspiciousNumber,
+    userCorrections,
+    correctCallerClassification,
+    numberHistory,
+    activeCallerReport,
+    checkPhoneNumber,
     segments,
     interimTranscript,
-    analysis: rawAnalysis,
+    conversationAnalysis,
+    agenticDecision,
     aiNextMove,
-    speechLang,
-    setSpeechLang,
-    speechSupported,
-    micPermission,
-    micUnavailableNote,
     demoIndex,
     demoTotal: DEMO_CALL_UTTERANCES.length,
-    startListening,
-    stopAndResetToIdle,
-    checkPastedText,
-    startDemo,
+    speechNotice,
+    startSpeakerphoneMonitoring,
+    togglePauseMonitoring,
+    analyzeTranscriptText,
+    startDemoCall,
+    resetSession,
     takeoverOpen,
-    triggerTakeover,
-    dismissTakeoverToAct,
+    triggerManualTakeover,
+    dismissTakeoverToRecoveryOrCircle,
     lastReceipt,
-    callerNumber,
-    setCallerNumber,
+    receiptNotes,
+    setReceiptNotes,
+    sharedMessageInput,
+    setSharedMessageInput,
+    sharedUrlInput,
+    setSharedUrlInput,
     familyCodeword,
     setFamilyCodeword,
-    clearCodeword,
-    calmSecondsLeft,
-    calmRunning,
-    setCalmRunning,
-    resetCalmTimer: () => {
-      setCalmRunning(false);
-      setCalmSecondsLeft(600);
-    },
-    checkedCallbackSteps,
-    toggleCallbackStep,
     buildFamilyAlertText,
+    activityStats,
+    recordStatEvent,
+    nativeCaps,
+    refreshNativeStatus,
     backendStatus,
+    speakGuidance,
+    wipeAllData,
   };
 
   return <HoldOnContext.Provider value={value}>{children}</HoldOnContext.Provider>;

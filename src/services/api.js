@@ -19,7 +19,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
 
 export async function checkBackendHealth() {
   try {
-    return await fetchWithTimeout('/api/health', { method: 'GET' }, 4000);
+    return await fetchWithTimeout('/api/health', { method: 'GET' }, 3500);
   } catch {
     return { status: 'offline', geminiConfigured: false };
   }
@@ -34,10 +34,42 @@ export async function requestContextualAnalysis(payload) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       },
-      9000
+      8000
     );
   } catch {
     return { available: false, fallback: true };
+  }
+}
+
+export async function requestMessageAnalysis(payload) {
+  try {
+    return await fetchWithTimeout(
+      '/api/analyze-message',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      8000
+    );
+  } catch {
+    return { available: false, fallback: true };
+  }
+}
+
+export async function requestUrlInspect(url) {
+  try {
+    return await fetchWithTimeout(
+      '/api/check-url',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      },
+      5000
+    );
+  } catch {
+    return { available: false, redirectChain: [] };
   }
 }
 
@@ -50,7 +82,7 @@ export async function requestDrillTurn(payload) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       },
-      10000
+      9000
     );
   } catch {
     return { available: false, fallback: true };

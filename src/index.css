@@ -3,14 +3,11 @@
 @tailwind utilities;
 
 @layer base {
-
   html,
   body {
-    background-color: #F6F3EC;
-    color: #14161A;
+    background-color: #050914;
+    color: #f1f5f9;
     font-family: 'Atkinson Hyperlegible', system-ui, -apple-system, sans-serif;
-    font-size: 20px;
-    line-height: 1.5;
     overflow-x: hidden;
   }
 
@@ -20,18 +17,26 @@
   textarea:focus-visible,
   select:focus-visible,
   [tabindex]:focus-visible {
-    outline: 3px solid #14161A;
+    outline: 3px solid #22d3ee;
     outline-offset: 2px;
   }
 }
 
-/* Smooth 8s (4s inhale + 4s exhale) breathing animation for Takeover outline circle */
+.cyber-card {
+  background: linear-gradient(180deg, rgba(15, 25, 46, 0.94) 0%, rgba(10, 18, 36, 0.98) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.cyber-card-glow {
+  background: linear-gradient(180deg, rgba(16, 30, 56, 0.96) 0%, rgba(10, 18, 36, 0.99) 100%);
+  border: 1px solid rgba(34, 211, 238, 0.32);
+}
+
 @keyframes takeoverBreathe {
   0%,
   100% {
     transform: scale(0.86);
   }
-
   50% {
     transform: scale(1.08);
   }
@@ -43,7 +48,7 @@
 
 .takeover-root button:focus-visible,
 .takeover-root a:focus-visible {
-  outline: 3px solid #FFFFFF;
+  outline: 3px solid #ffffff;
   outline-offset: 3px;
 }
 
@@ -51,17 +56,12 @@
   .takeover-breathe {
     animation: none !important;
   }
-
-  .ring-transition {
-    transition: none !important;
-  }
 }
 
 @media print {
   body {
-    background-color: #FFFFFF !important;
-    color: #14161A !important;
-    font-size: 14px !important;
+    background-color: #ffffff !important;
+    color: #111827 !important;
   }
 
   [data-no-print='true'] {
@@ -69,10 +69,14 @@
   }
 
   [data-print-receipt='true'] {
-    border: 2px solid #14161A !important;
-    padding: 16px !important;
-    margin: 0 !important;
-    width: 100% !important;
-    max-width: 100% !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    border: 2px solid #111827 !important;
+    padding: 20px !important;
+  }
+
+  [data-print-receipt='true'] * {
+    color: #111827 !important;
+    border-color: #cbd5e1 !important;
   }
 }

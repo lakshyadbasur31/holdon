@@ -3,12 +3,13 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "HoldOn Live — AI-powered scam intervention platform",
+  "description": "HoldOn Live — Android-first AI fraud protection platform",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:client": "vite",
     "dev:server": "node server/index.js",
     "build": "vite build",
+    "build:android": "vite build && node scripts/sync-android.mjs",
     "preview": "vite preview",
     "test:engine": "node tests/detectionEngine.test.js"
   },
@@ -16,6 +17,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

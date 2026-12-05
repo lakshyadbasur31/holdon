@@ -14,6 +14,13 @@ dist-ssr
 .env.*.local
 server/.env
 
+# Android build & local SDK path
+android/local.properties
+android/.gradle
+android/build
+android/app/build
+android/app/src/main/assets/www
+
 # Logs
 logs
 *.log

@@ -55,7 +55,7 @@ async function callGemini(systemPrompt, userPrompt) {
         },
       ],
       generationConfig: {
-        temperature: 0.4,
+        temperature: 0.35,
         maxOutputTokens: 700,
         responseMimeType: 'application/json',
       },
@@ -83,10 +83,6 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-/**
- * Optional contextual scam analysis endpoint.
- * Never persists transcripts. Always frames predictions as possibilities.
- */
 app.post('/api/analyze', async (req, res) => {
   const { transcriptSummary = '', detectedTactics = [], currentStage = 'NONE', localScore = 0 } = req.body || {};
 
@@ -104,12 +100,12 @@ app.post('/api/analyze', async (req, res) => {
 
   try {
     const systemPrompt = `You are HoldOn Live's cybersecurity intervention assistant.
-Analyze the sanitized call transcript snippet and local signals.
+Analyze the sanitized call transcript snippet and local signals (may include English, Hindi, Hinglish, or Kannada).
 Rules:
 1. Never claim 100% certainty. Frame predictions explicitly as possibilities ("Possible next move: ...").
 2. Keep advice calm, clear, and accessible for stressed or elderly users.
 3. Never ask for OTPs, PINs, passwords, or banking details.
-4. Return strict JSON with keys:
+4. Return strict JSON:
 {
   "possibleNextMove": "Possible next move: ...",
   "contextualExplanation": "1-2 sentence plain-language explanation",
@@ -141,10 +137,102 @@ Rules:
   }
 });
 
+app.post('/api/analyze-message', async (req, res) => {
+  const { messageText = '', localCategories = [], localScore = 0 } = req.body || {};
+
+  if (!GEMINI_API_KEY) {
+    return res.json({
+      available: false,
+      fallback: true,
+      message: 'Gemini API key not configured; local SMS analyzer active.',
+    });
+  }
+
+  if (!messageText || typeof messageText !== 'string') {
+    return res.status(400).json({ error: 'messageText string is required' });
+  }
+
+  try {
+    const systemPrompt = `You evaluate a user-shared SMS or chat message for scam indicators without inventing facts.
+Return strict JSON:
+{
+  "summary": "1-2 sentence plain explanation",
+  "nextStep": "1 concrete safe verification action"
+}`;
+
+    const result = await callGemini(
+      systemPrompt,
+      JSON.stringify({
+        sanitizedMessage: messageText.slice(0, 1500),
+        localCategories,
+        localScore,
+      })
+    );
+    if (!result.available || !result.parsed) {
+      return res.json({ available: false, fallback: true });
+    }
+    return res.json({ available: true, fallback: false, ...result.parsed });
+  } catch (err) {
+    console.error('[/api/analyze-message] Fallback:', err.message);
+    return res.json({ available: false, fallback: true });
+  }
+});
+
 /**
- * Interactive 6-turn AI Drill Mode endpoint.
- * Falls back cleanly when Gemini credentials are unavailable.
+ * Safely inspects redirect Location headers without fetching/executing page bodies.
  */
+app.post('/api/check-url', async (req, res) => {
+  const { url = '' } = req.body || {};
+  if (!url || typeof url !== 'string') {
+    return res.status(400).json({ error: 'url is required' });
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      return res.json({ available: false, redirectChain: [], note: 'Unsupported protocol' });
+    }
+  } catch {
+    return res.json({ available: false, redirectChain: [], note: 'Invalid URL' });
+  }
+
+  const redirectChain = [];
+  let current = parsed.toString();
+
+  try {
+    for (let hop = 0; hop < 3; hop += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const resp = await fetch(current, {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timer));
+
+      const location = resp.headers.get('location');
+      if (resp.status >= 300 && resp.status < 400 && location) {
+        const resolved = new URL(location, current).toString();
+        redirectChain.push(resolved);
+        current = resolved;
+      } else {
+        break;
+      }
+    }
+    return res.json({
+      available: true,
+      redirectChain,
+      finalUrl: current,
+    });
+  } catch {
+    return res.json({
+      available: false,
+      redirectChain,
+      note: 'Could not inspect remote redirect headers offline or host unreachable.',
+    });
+  }
+});
+
 app.post('/api/drill', async (req, res) => {
   const { mode = 'next', scenarioTitle = 'Digital Arrest Scam', turn = 1, history = [], userResponse = '' } =
     req.body || {};
@@ -185,15 +273,8 @@ Return strict JSON:
     const systemPrompt = `You are simulating a fictional scammer in an educational 6-turn training drill for "${scenarioTitle}".
 Rules:
 1. NEVER ask the user to enter real OTPs, passwords, Aadhaar, or bank credentials. Use fictional phrasing like "a test verification code" or generic requests.
-2. Gradually escalate pressure across turns 1 to 6:
-   Turn 1: Authority claim
-   Turn 2: Accusation / emergency
-   Turn 3: Urgency / countdown
-   Turn 4: Secrecy / isolation
-   Turn 5: Verification / screen share / fictional code request
-   Turn 6: Payment / safe-account demand
-3. Also briefly assess the user's latest reply (if provided) without breaking character in the scammer line.
-4. Return strict JSON:
+2. Gradually escalate pressure across turns 1 to 6.
+3. Return strict JSON:
 {
   "scammerMessage": "1-2 sentences in character",
   "tacticsUsed": ["Authority", "Urgency"],
