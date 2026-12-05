@@ -1,0 +1,9 @@
+android
+.env
+.env.*
+node_modules
+dist
+server
+tests
+scripts/sync-android.mjs
+.git

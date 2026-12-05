@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, ExternalLink, LifeBuoy, MessageSquare, PhoneCall, ShieldAlert } from 'lucide-react';
 import { NAV_PAGES, useHoldOn } from '../context/HoldOnContext';
-import { dialPhoneNumber } from '../services/nativeBridge';
+import { dialPhoneNumber, isAndroidNative } from '../services/nativeBridge';
 
 const CALLER_SCRIPT = 'I will verify this independently. I am ending this call.';
 
@@ -54,8 +54,10 @@ export default function TakeoverOverlay() {
   };
 
   const handleCall1930 = (e) => {
-    e.preventDefault();
-    dialPhoneNumber('1930');
+    if (isAndroidNative()) {
+      e.preventDefault();
+      dialPhoneNumber('1930');
+    }
     dismissTakeoverToRecoveryOrCircle(NAV_PAGES.RECOVERY);
   };
 
@@ -67,7 +69,6 @@ export default function TakeoverOverlay() {
       className="takeover-root fixed inset-0 z-50 w-screen h-[100dvh] bg-[#991B1B] text-white overflow-y-auto overscroll-contain flex items-start md:items-center justify-center p-4 sm:p-6 md:p-8"
     >
       <div className="w-full max-w-5xl my-auto space-y-5">
-        {/* Dominant Heading */}
         <header className="text-center border-b border-red-300/40 pb-4 space-y-2">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/30 border border-white/30 text-xs font-bold uppercase tracking-wider">
             <ShieldAlert className="w-4 h-4" />
@@ -82,7 +83,6 @@ export default function TakeoverOverlay() {
         </header>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
-          {/* Left: Breathing Circle + Risk & Suspicious Phrases */}
           <div className="md:col-span-5 space-y-4">
             <div className="rounded-2xl bg-[#070D1C] border border-white/25 p-5 flex flex-col items-center text-center gap-3">
               <div className="relative w-36 h-36 flex items-center justify-center">
@@ -102,6 +102,9 @@ export default function TakeoverOverlay() {
                 Why This Warning Triggered ({conversationAnalysis.risk_score.toFixed(1)}/10)
               </div>
               <p className="text-sm text-slate-100">{agenticDecision.guidance}</p>
+              <p className="text-xs text-cyan-200">
+                <strong>Independent verification:</strong> Hang up first. Wait until the line disconnects. Dial the official number on your bank card or call 112 / 1930 yourself.
+              </p>
               {topPhrases.length > 0 && (
                 <ul className="pt-2 border-t border-slate-800 space-y-1 text-xs text-red-200">
                   {topPhrases.map((p) => (
@@ -112,7 +115,6 @@ export default function TakeoverOverlay() {
             </div>
           </div>
 
-          {/* Right: Say This, WhatsApp Preview + Send, 1930 Immediate Report, Recovery, Quiet Dismiss */}
           <div className="md:col-span-7 space-y-3">
             <div className="rounded-2xl bg-[#070D1C] border border-white/25 p-4 space-y-2">
               <div className="text-xs font-bold uppercase tracking-wider text-cyan-300">

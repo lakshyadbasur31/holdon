@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AlertTriangle,
+  Check,
+  Copy,
+  LifeBuoy,
   Link2,
   MessageSquareWarning,
   ShieldCheck,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { analyzeMessage } from '../engine/messageShieldEngine';
 import { sanitizeForAI } from '../engine/detectionEngine';
@@ -21,10 +24,18 @@ const SAMPLE_MESSAGES = [
     text: 'FedEx Notice: Your parcel is held at Mumbai customs. Pay Rs 199 redelivery fee and click bit.ly/customs-clear-now',
   },
   {
+    label: 'Hinglish Scam SMS',
+    text: 'Aapka account block ho jayega. Abhi OTP bataiye ya http://bit.ly/kyc-fast par update karein.',
+  },
+  {
     label: 'Legitimate Bank Alert (Control)',
     text: 'Alert: Rs. 1,250 debited from A/c XX4321. Do not share this OTP 482910 with anyone. If not done by you, call official bank helpline.',
   },
 ];
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 export default function MessageShieldPage() {
   const {
@@ -40,19 +51,16 @@ export default function MessageShieldPage() {
   const [text, setText] = useState(sharedMessageInput || '');
   const [result, setResult] = useState(null);
   const [aiContext, setAiContext] = useState(null);
-
-  useEffect(() => {
-    if (sharedMessageInput) {
-      setText(sharedMessageInput);
-      const res = analyzeMessage(sharedMessageInput);
-      setResult(res);
-      setSharedMessageInput('');
-    }
-  }, [sharedMessageInput, setSharedMessageInput]);
+  const [validationMsg, setValidationMsg] = useState('');
+  const [copiedReport, setCopiedReport] = useState(false);
 
   const handleAnalyze = async (raw = text) => {
     const clean = raw.trim();
-    if (!clean) return;
+    if (!clean) {
+      setValidationMsg('Paste or pick a sample SMS/message first.');
+      return;
+    }
+    setValidationMsg('');
     const res = analyzeMessage(clean);
     setResult(res);
     setAiContext(null);
@@ -70,6 +78,31 @@ export default function MessageShieldPage() {
       });
       if (ai?.available) setAiContext(ai);
     }
+  };
+
+  useEffect(() => {
+    if (sharedMessageInput) {
+      setText(sharedMessageInput);
+      const res = analyzeMessage(sharedMessageInput);
+      setResult(res);
+      setSharedMessageInput('');
+    }
+  }, [sharedMessageInput, setSharedMessageInput]);
+
+  const renderInlineHighlighted = (rawText, highlights) => {
+    const terms = [...new Set((highlights || []).map((h) => h.matchedText).filter(Boolean))];
+    if (terms.length === 0) return rawText;
+    const regex = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi');
+    return rawText.split(regex).map((part, idx) => {
+      const hit = terms.some((t) => t.toLowerCase() === part.toLowerCase());
+      return hit ? (
+        <mark key={idx} className="bg-amber-500/25 text-amber-100 px-1 rounded underline decoration-2">
+          {part}
+        </mark>
+      ) : (
+        <React.Fragment key={idx}>{part}</React.Fragment>
+      );
+    });
   };
 
   return (
@@ -108,13 +141,30 @@ export default function MessageShieldPage() {
           className="w-full rounded-xl bg-navy-950 border border-slate-700 p-3.5 text-sm text-white placeholder:text-slate-500"
         />
 
-        <button
-          type="button"
-          onClick={() => handleAnalyze(text)}
-          className="min-h-[48px] px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-teal-400 text-navy-950 font-bold text-sm"
-        >
-          Analyse Message
-        </button>
+        {validationMsg && <p className="text-xs text-amber-300">{validationMsg}</p>}
+
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={() => handleAnalyze(text)}
+            className="min-h-[48px] px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-teal-400 text-navy-950 font-bold text-sm"
+          >
+            Analyse Message
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setText('');
+              setResult(null);
+              setAiContext(null);
+              setValidationMsg('');
+            }}
+            className="min-h-[48px] px-4 py-2.5 rounded-xl bg-navy-800 border border-slate-700 text-slate-200 text-sm inline-flex items-center gap-1.5"
+          >
+            <Trash2 className="w-4 h-4" />
+            Clear
+          </button>
+        </div>
       </div>
 
       {result && (
@@ -136,6 +186,10 @@ export default function MessageShieldPage() {
                 </span>
               ))}
             </div>
+          </div>
+
+          <div className="rounded-xl bg-navy-950 border border-slate-800 p-3.5 text-sm text-slate-100 leading-relaxed">
+            {renderInlineHighlighted(text, result.highlights)}
           </div>
 
           <div
@@ -195,6 +249,32 @@ export default function MessageShieldPage() {
               </div>
             </div>
           )}
+
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                const summary = `HoldOn Live SMS Check (${result.riskLevel} ${result.riskScore}/10): ${result.categories.join(', ')}. ${result.recommendedAction}`;
+                navigator.clipboard?.writeText(summary).catch(() => {});
+                setCopiedReport(true);
+                setTimeout(() => setCopiedReport(false), 2000);
+              }}
+              className="px-4 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+            >
+              {copiedReport ? <Check className="w-3.5 h-3.5 text-teal-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedReport ? 'Summary Copied' : 'Copy Summary'}
+            </button>
+            {(result.riskLevel === 'HIGH' || result.riskLevel === 'CRITICAL') && (
+              <button
+                type="button"
+                onClick={() => setActivePage(NAV_PAGES.RECOVERY)}
+                className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <LifeBuoy className="w-3.5 h-3.5" />
+                Clicked Link or Replied? Open Recovery
+              </button>
+            )}
+          </div>
 
           {result.reportGuidance?.length > 0 && (
             <div className="rounded-xl bg-navy-950/80 border border-slate-800 p-4 space-y-1.5 text-xs text-slate-300">

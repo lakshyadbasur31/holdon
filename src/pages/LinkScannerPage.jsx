@@ -3,9 +3,12 @@ import jsQR from 'jsqr';
 import {
   AlertOctagon,
   Camera,
+  Check,
+  Copy,
   Link2,
   QrCode,
   ShieldCheck,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { analyzeUrl } from '../engine/linkScannerEngine';
@@ -17,8 +20,10 @@ export default function LinkScannerPage() {
   const [urlInput, setUrlInput] = useState(sharedUrlInput || '');
   const [scanResult, setScanResult] = useState(null);
   const [redirectInfo, setRedirectInfo] = useState(null);
+  const [checkingRedirects, setCheckingRedirects] = useState(false);
   const [qrStatus, setQrStatus] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -37,8 +42,10 @@ export default function LinkScannerPage() {
     );
 
     if (res.valid) {
+      setCheckingRedirects(true);
       const serverCheck = await requestUrlInspect(res.normalizedUrl);
-      if (serverCheck?.available && serverCheck.redirectChain?.length > 0) {
+      setCheckingRedirects(false);
+      if (serverCheck?.available) {
         setRedirectInfo(serverCheck);
       }
     }
@@ -69,24 +76,33 @@ export default function LinkScannerPage() {
     if (!file) return;
     setQrStatus('Scanning QR image...');
 
+    const objectUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = img.width;
-      canvas.height = img.height;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0);
-      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const code = jsQR(imageData.data, imageData.width, imageData.height);
-      if (code?.data) {
-        setQrStatus(`QR decoded: ${code.data}`);
-        setUrlInput(code.data);
-        runUrlScan(code.data);
-      } else {
-        setQrStatus('No QR code found in that image. Try a clearer image or paste the URL manually.');
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = jsQR(imageData.data, imageData.width, imageData.height);
+        if (code?.data) {
+          setQrStatus(`QR decoded safely (not auto-opened): ${code.data}`);
+          setUrlInput(code.data);
+          runUrlScan(code.data);
+        } else {
+          setQrStatus('No QR code found in that image. Try a clearer image or paste the URL manually.');
+        }
+      } finally {
+        URL.revokeObjectURL(objectUrl);
       }
     };
-    img.src = URL.createObjectURL(file);
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      setQrStatus('Could not read that file as an image. Please upload a PNG or JPG screenshot.');
+    };
+    img.src = objectUrl;
   };
 
   const startCameraQr = async () => {
@@ -166,9 +182,21 @@ export default function LinkScannerPage() {
           >
             Scan URL
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setUrlInput('');
+              setScanResult(null);
+              setRedirectInfo(null);
+              setQrStatus('');
+            }}
+            className="min-h-[48px] px-4 py-2.5 rounded-xl bg-navy-800 border border-slate-700 text-slate-200 text-sm inline-flex items-center justify-center gap-1.5"
+          >
+            <Trash2 className="w-4 h-4" />
+            Clear
+          </button>
         </form>
 
-        {/* Quick examples + QR Controls */}
         <div className="flex flex-wrap items-center gap-2.5 pt-1">
           <button
             type="button"
@@ -191,6 +219,17 @@ export default function LinkScannerPage() {
             className="px-3 py-2 rounded-xl bg-navy-950 border border-slate-700 text-xs text-slate-200"
           >
             Test Shortened URL
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const ex = 'https://cybercrime.gov.in';
+              setUrlInput(ex);
+              runUrlScan(ex);
+            }}
+            className="px-3 py-2 rounded-xl bg-navy-950 border border-slate-700 text-xs text-slate-200"
+          >
+            Test Official Gov URL
           </button>
 
           <label className="cursor-pointer px-3.5 py-2 rounded-xl bg-navy-800 hover:bg-navy-700 border border-cyan-500/35 text-xs font-semibold text-cyan-200 inline-flex items-center gap-1.5">
@@ -273,16 +312,37 @@ export default function LinkScannerPage() {
             </ul>
           </div>
 
-          {redirectInfo?.redirectChain?.length > 0 && (
-            <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 p-3.5 text-xs text-amber-100 space-y-1">
-              <div className="font-bold">Observed Redirect Chain:</div>
-              {redirectInfo.redirectChain.map((hop, idx) => (
-                <div key={idx} className="font-mono break-all">
+          {checkingRedirects && (
+            <p className="text-xs text-slate-400">Checking HTTP redirect headers safely...</p>
+          )}
+
+          {redirectInfo && (
+            <div className="rounded-xl bg-navy-950 border border-slate-800 p-3.5 text-xs text-slate-200 space-y-1">
+              <div className="font-bold text-cyan-300">
+                Redirect Check: {redirectInfo.redirectChain?.length ? 'Redirects detected' : 'No redirects observed'}
+              </div>
+              {redirectInfo.redirectChain?.map((hop, idx) => (
+                <div key={idx} className="font-mono break-all text-amber-200">
                   → {hop}
                 </div>
               ))}
             </div>
           )}
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(scanResult.normalizedUrl || urlInput).catch(() => {});
+                setCopiedUrl(true);
+                setTimeout(() => setCopiedUrl(false), 2000);
+              }}
+              className="px-4 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+            >
+              {copiedUrl ? <Check className="w-3.5 h-3.5 text-teal-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedUrl ? 'URL Copied' : 'Copy URL'}
+            </button>
+          </div>
         </section>
       )}
     </div>

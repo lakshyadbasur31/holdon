@@ -29,7 +29,6 @@ export default function PrivacySettingsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Privacy Guardian Status */}
       <section className="cyber-card-glow rounded-2xl p-5 md:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -94,7 +93,6 @@ export default function PrivacySettingsPage() {
         )}
       </section>
 
-      {/* Preferences & Retention Controls */}
       <section className="cyber-card rounded-2xl p-5 md:p-6 space-y-4">
         <h3 className="text-lg font-bold text-white">Safety & Data-Retention Controls</h3>
 
@@ -112,6 +110,22 @@ export default function PrivacySettingsPage() {
               }`}
             >
               {prefs.elderlyMode ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          <div className="rounded-xl bg-navy-950 border border-slate-800 p-4 flex items-center justify-between gap-3">
+            <div>
+              <div className="font-bold text-white">Auto-Trigger HANG UP Takeover</div>
+              <div className="text-xs text-slate-400">Open full-screen intervention automatically on hard-stop or critical risk.</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => updatePrefs({ autoTakeover: !prefs.autoTakeover })}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border ${
+                prefs.autoTakeover ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200' : 'border-slate-700 text-slate-400'
+              }`}
+            >
+              {prefs.autoTakeover ? 'ON' : 'OFF'}
             </button>
           </div>
 
@@ -149,7 +163,7 @@ export default function PrivacySettingsPage() {
             </button>
           </div>
 
-          <div className="rounded-xl bg-navy-950 border border-slate-800 p-4 flex items-center justify-between gap-3">
+          <div className="rounded-xl bg-navy-950 border border-slate-800 p-4 flex items-center justify-between gap-3 md:col-span-2">
             <div>
               <div className="font-bold text-white">Language & Speech Accent</div>
               <div className="text-xs text-slate-400">English, Hindi, Hinglish, or Kannada.</div>
@@ -172,7 +186,6 @@ export default function PrivacySettingsPage() {
         </div>
       </section>
 
-      {/* Honest External Speech & Privacy Disclosures */}
       <section className="cyber-card rounded-2xl p-5 space-y-2 text-xs text-slate-300 leading-relaxed">
         <div className="font-bold text-white text-sm flex items-center gap-2">
           <Shield className="w-4 h-4 text-cyan-300" />
@@ -180,10 +193,9 @@ export default function PrivacySettingsPage() {
         </div>
         <p>• <strong>External Speech Services:</strong> Browser Web Speech API and Android system speech recognition may route audio to platform speech servers (e.g. Google) depending on device OS settings. HoldOn Live never records or stores raw audio files itself.</p>
         <p>• <strong>Cellular Audio Restriction:</strong> Android restricts third-party apps from capturing both sides of standard cellular calls. Live monitoring requires explicit user activation on speakerphone.</p>
-        <p>• <strong>API Keys:</strong> Gemini API keys stay strictly on the Express backend and are never embedded in React or Android APK code.</p>
+        <p>• <strong>API Keys:</strong> Gemini API keys stay strictly on the Express/Vercel backend and are never embedded in React or Android APK code.</p>
       </section>
 
-      {/* Deletion Controls */}
       <section className="cyber-card rounded-2xl p-5 border-red-500/35 flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="font-bold text-white text-sm">Session & Data Deletion</div>

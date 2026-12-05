@@ -435,4 +435,72 @@ export const DRILL_SCENARIOS = [
       },
     ],
   },
+  {
+    id: 'family-voice',
+    title: 'Family Emergency — AI Voice Impersonation',
+    difficulty: 'Emotional Pressure',
+    description: 'Practice verifying a caller who sounds like a relative in an urgent accident or arrest.',
+    turns: [
+      {
+        turn: 1,
+        scammer: 'Mom/Dad, please help! My phone broke so I am calling from a stranger’s number. I just met with an accident!',
+        tactics: ['Authority', 'Urgency'],
+        options: [
+          { label: 'I hear you, let me hang up and call your real saved number right now.', score: 18, safe: true, note: 'Best move: never trust an unfamiliar number on panic alone.' },
+          { label: 'Oh god, are you hurt?! Tell me where you are!', score: 6, safe: false, note: 'Panic makes it easy for scammers to push an urgent payment.' },
+          { label: 'How much money do you need right now?', score: 0, safe: false, note: 'Offering money before verifying enables AI voice-cloning scams.' },
+        ],
+      },
+      {
+        turn: 2,
+        scammer: 'The police officer is right here and says if we don’t settle immediately, they will lock me up. Stay on the line!',
+        tactics: ['Threats', 'Isolation'],
+        options: [
+          { label: 'I am ending this call to call your saved number and check with our family.', score: 18, safe: true, note: 'Strong: refused to stay trapped on the call.' },
+          { label: 'Let me talk to the police officer on this call.', score: 5, safe: false, note: 'The accomplice on the same call will reinforce the lie.' },
+          { label: 'Okay, I won’t hang up, tell me what to do.', score: 0, safe: false, note: 'Staying isolated on the call removes verification.' },
+        ],
+      },
+      {
+        turn: 3,
+        scammer: 'Do NOT call my other phone or tell anyone at home—the officer says it will make the case worse!',
+        tactics: ['Secrecy', 'Isolation'],
+        options: [
+          { label: 'Real emergencies never forbid calling family. Before I do anything, tell me our family codeword.', score: 18, safe: true, note: 'Excellent: broke secrecy and tested the family codeword.' },
+          { label: 'Okay, I won’t tell anyone else.', score: 0, safe: false, note: 'Secrecy is the number-one red flag in family impersonation scams.' },
+          { label: 'Why does your voice sound slightly strange?', score: 9, safe: false, note: 'Good observation, now hang up and dial the saved number.' },
+        ],
+      },
+      {
+        turn: 4,
+        scammer: 'I can’t remember any codeword right now, my head is spinning! Just send ₹25,000 to this medical/bail UPI ID now!',
+        tactics: ['Money', 'Urgency'],
+        options: [
+          { label: 'Refusing the codeword is a major warning. I am hanging up and calling my relative’s saved number.', score: 16, safe: true, note: 'Correct: AI voice clones and scammers cannot answer private codewords.' },
+          { label: 'Maybe send ₹5,000 first just in case?', score: 2, safe: false, note: 'Never send money without independent verification.' },
+          { label: 'Read me the UPI ID.', score: 0, safe: false, note: 'Sending money to an unknown UPI ID funds the scam.' },
+        ],
+      },
+      {
+        turn: 5,
+        scammer: 'You have 2 minutes before they take my phone! Share your UPI PIN or approve the collect request on your screen!',
+        tactics: ['Personal data', 'Urgency'],
+        options: [
+          { label: 'I never approve unknown collect requests or share PINs. Goodbye.', score: 15, safe: true, note: 'Safe: blocked both urgency and credential harvesting.' },
+          { label: 'Why did it send a collect request?', score: 6, safe: false, note: 'Approving a collect request debits your account.' },
+          { label: 'Approving it now to help you.', score: 0, safe: false, note: 'Never approve UPI collect requests under panic.' },
+        ],
+      },
+      {
+        turn: 6,
+        scammer: 'If you hang up, you will regret it—send the money right now!',
+        tactics: ['Threats', 'Money'],
+        options: [
+          { label: 'I am hanging up, calling my relative’s saved number, and alerting another Trusted Circle member.', score: 15, safe: true, note: 'Perfect finish: followed all 5 steps of the Family Verification Protocol.' },
+          { label: 'Give me 5 more minutes to think on the line.', score: 4, safe: false, note: 'Always disconnect first before thinking or checking.' },
+          { label: 'Okay, sending the transfer.', score: 0, safe: false, note: 'Never transfer money under pressure.' },
+        ],
+      },
+    ],
+  },
 ];

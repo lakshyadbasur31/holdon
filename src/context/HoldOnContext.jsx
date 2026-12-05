@@ -96,8 +96,6 @@ export function HoldOnProvider({ children }) {
   const [activePage, setActivePage] = useState(NAV_PAGES.HOME);
   const [prefs, setPrefs] = useState(() => loadPrefs());
 
-  // Reliable State Machine:
-  // IDLE -> INCOMING_CALL -> NUMBER_CHECK -> CALL_ACTIVE -> MONITORING -> RISK_WARNING -> TAKEOVER -> SESSION_SUMMARY
   const [sessionState, setSessionState] = useState(SESSION_STATES.IDLE);
   const [monitoringSource, setMonitoringSource] = useState('none'); // 'none' | 'mic' | 'demo' | 'text'
 
@@ -173,7 +171,6 @@ export function HoldOnProvider({ children }) {
     });
   }, []);
 
-  // Combined contacts = trusted contacts + device contacts (if Android READ_CONTACTS granted)
   const combinedContacts = useMemo(() => {
     const merged = [...trustedContacts];
     for (const dc of deviceContacts) {
@@ -184,12 +181,10 @@ export function HoldOnProvider({ children }) {
     return merged;
   }, [trustedContacts, deviceContacts]);
 
-  // Sync blocklist/allowlist/reports/corrections to Android CallScreeningService storage
   useEffect(() => {
     syncListsToAndroid({ blocklist, allowlist, reports: userReports, corrections: userCorrections });
   }, [blocklist, allowlist, userReports, userCorrections]);
 
-  // Initial health & native caps check
   useEffect(() => {
     checkBackendHealth().then(setBackendStatus);
     const caps = getNativeCapabilities();
@@ -207,7 +202,6 @@ export function HoldOnProvider({ children }) {
     }
   }, []);
 
-  // Update preferences
   const updatePrefs = useCallback((patch) => {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
@@ -216,7 +210,6 @@ export function HoldOnProvider({ children }) {
     });
   }, []);
 
-  // Speak short voice guidance in Elderly Mode when enabled
   const speakGuidance = useCallback(
     (text) => {
       if (!prefs.elderlyMode || typeof window === 'undefined' || !window.speechSynthesis) return;
@@ -234,7 +227,7 @@ export function HoldOnProvider({ children }) {
     [prefs.elderlyMode, prefs.uiLang]
   );
 
-  // Score A: Check a phone number (used by Incoming Call, Manual Search, and CallScreeningService)
+  // Score A: Check a phone number
   const checkPhoneNumber = useCallback(
     (rawNumber, { isIncomingCall = false } = {}) => {
       setSessionState(isIncomingCall ? SESSION_STATES.INCOMING_CALL : SESSION_STATES.NUMBER_CHECK);
@@ -287,6 +280,16 @@ export function HoldOnProvider({ children }) {
     [combinedContacts, blocklist, allowlist, userReports, userCorrections, prefs.retainNumberHistory, recordStatEvent, speakGuidance]
   );
 
+  const clearNumberHistory = useCallback(() => {
+    setNumberHistory([]);
+    saveNumberHistory([]);
+  }, []);
+
+  const resetActivityStats = useCallback(() => {
+    setActivityStats({ ...DEFAULT_STATS });
+    saveActivityStats({ ...DEFAULT_STATS });
+  }, []);
+
   // Caller List Actions
   const addToBlocklist = useCallback((phone, note = 'Blocked by user') => {
     const norm = normalizePhoneNumber(phone);
@@ -319,6 +322,15 @@ export function HoldOnProvider({ children }) {
     });
   }, []);
 
+  const removeFromAllowlist = useCallback((phone) => {
+    const norm = normalizePhoneNumber(phone);
+    setAllowlist((prev) => {
+      const next = prev.filter((a) => normalizePhoneNumber(a.phone) !== norm);
+      saveAllowlist(next);
+      return next;
+    });
+  }, []);
+
   const reportSuspiciousNumber = useCallback(
     (phone, reason = 'Reported suspicious by user') => {
       const norm = normalizePhoneNumber(phone);
@@ -328,7 +340,6 @@ export function HoldOnProvider({ children }) {
         saveUserReports(next);
         return next;
       });
-      // Re-evaluate if currently selected
       setTimeout(() => checkPhoneNumber(norm, { isIncomingCall: false }), 50);
     },
     [checkPhoneNumber]
@@ -351,7 +362,7 @@ export function HoldOnProvider({ children }) {
     [checkPhoneNumber]
   );
 
-  // Score B: Conversation analysis (only active when monitoringSource !== 'none')
+  // Score B: Conversation analysis
   const isMonitoringActive = monitoringSource !== 'none';
   const conversationAnalysis = useMemo(() => {
     if (!isMonitoringActive) {
@@ -363,7 +374,6 @@ export function HoldOnProvider({ children }) {
     return res;
   }, [segments, isMonitoringActive]);
 
-  // Agentic Safety Decision Engine combining Score A + Score B
   const agenticDecision = useMemo(
     () =>
       decideAgenticIntervention({
@@ -374,7 +384,6 @@ export function HoldOnProvider({ children }) {
     [activeCallerReport, conversationAnalysis, prefs]
   );
 
-  // Update Receipt & Stats while monitoring is active
   useEffect(() => {
     if (!isMonitoringActive || segments.length === 0) return;
 
@@ -442,7 +451,10 @@ export function HoldOnProvider({ children }) {
     recordStatEvent,
   ]);
 
-  // State Machine Transition to RISK_WARNING / TAKEOVER
+  const updateReceiptCallerNumber = useCallback((num) => {
+    setLastReceipt((prev) => (prev ? { ...prev, callerNumber: num || 'Not entered' } : prev));
+  }, []);
+
   useEffect(() => {
     if (!isMonitoringActive || segments.length === 0) return;
     if (
@@ -486,7 +498,6 @@ export function HoldOnProvider({ children }) {
     speakGuidance,
   ]);
 
-  // Optional Gemini contextual next move
   useEffect(() => {
     if (!isMonitoringActive || segments.length === 0 || !prefs.optionalAiEnabled || !backendStatus.geminiConfigured) {
       setAiNextMove('');
@@ -523,7 +534,6 @@ export function HoldOnProvider({ children }) {
     conversationAnalysis.detected_tactics,
   ]);
 
-  // Stop speech engines safely
   const stopAllSpeech = useCallback(() => {
     stopNativeSpeechMonitoring();
     if (recognitionRef.current) {
@@ -538,45 +548,8 @@ export function HoldOnProvider({ children }) {
     setInterimTranscript('');
   }, []);
 
-  // Reset entire active session cleanly (never gets stuck)
-  const resetSession = useCallback(
-    (toSummary = false) => {
-      stopAllSpeech();
-      setMonitoringSource('none');
-      setSegments([]);
-      setIsPaused(false);
-      setDemoIndex(0);
-      setPressurePeak(0);
-      setSessionStartedAt(null);
-      setTakeoverOpen(false);
-      setTakeoverDismissedForSession(false);
-      setAiNextMove('');
-      setSpeechNotice('');
-      recordedHighRiskRef.current = false;
-      recordedTakeoverRef.current = false;
-      prevAnalysisRef.current = null;
-      lastAiKeyRef.current = '';
-      setSessionState(toSummary && lastReceipt ? SESSION_STATES.SESSION_SUMMARY : SESSION_STATES.IDLE);
-    },
-    [stopAllSpeech, lastReceipt]
-  );
-
-  // Explicit speakerphone monitoring activation
-  const startSpeakerphoneMonitoring = useCallback(async () => {
-    stopAllSpeech();
-    setSegments([]);
-    setIsPaused(false);
-    setDemoIndex(0);
-    setPressurePeak(0);
-    setSessionStartedAt(Date.now());
-    setTakeoverDismissedForSession(false);
-    setSpeechNotice('');
-    recordedHighRiskRef.current = false;
-    recordedTakeoverRef.current = false;
-    setMonitoringSource('mic');
-    setSessionState(SESSION_STATES.MONITORING);
-
-    // On Android APK, use native SpeechRecognizer + MonitoringForegroundService
+  // Internal helper: start/resume speech recognition without wiping current session segments
+  const startSpeechEngineOnly = useCallback(async () => {
     if (isAndroidNative()) {
       const started = startNativeSpeechMonitoring(prefs.speechLang || 'en-IN');
       if (started) {
@@ -585,7 +558,6 @@ export function HoldOnProvider({ children }) {
       }
     }
 
-    // Browser Web Speech API fallback
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       setSpeechNotice(
@@ -657,10 +629,49 @@ export function HoldOnProvider({ children }) {
     recognitionRef.current = recognition;
     try {
       recognition.start();
+      setSpeechNotice('Listening live — put your call on speakerphone.');
     } catch {
       setSpeechNotice('Could not start microphone recognition. Use paste-transcript input below.');
     }
-  }, [prefs.speechLang, stopAllSpeech]);
+  }, [prefs.speechLang]);
+
+  const resetSession = useCallback(
+    (toSummary = false) => {
+      stopAllSpeech();
+      setMonitoringSource('none');
+      setSegments([]);
+      setIsPaused(false);
+      setDemoIndex(0);
+      setPressurePeak(0);
+      setSessionStartedAt(null);
+      setTakeoverOpen(false);
+      setTakeoverDismissedForSession(false);
+      setAiNextMove('');
+      setSpeechNotice('');
+      recordedHighRiskRef.current = false;
+      recordedTakeoverRef.current = false;
+      prevAnalysisRef.current = null;
+      lastAiKeyRef.current = '';
+      setSessionState(toSummary && lastReceipt ? SESSION_STATES.SESSION_SUMMARY : SESSION_STATES.IDLE);
+    },
+    [stopAllSpeech, lastReceipt]
+  );
+
+  const startSpeakerphoneMonitoring = useCallback(async () => {
+    stopAllSpeech();
+    setSegments([]);
+    setIsPaused(false);
+    setDemoIndex(0);
+    setPressurePeak(0);
+    setSessionStartedAt(Date.now());
+    setTakeoverDismissedForSession(false);
+    setSpeechNotice('');
+    recordedHighRiskRef.current = false;
+    recordedTakeoverRef.current = false;
+    setMonitoringSource('mic');
+    setSessionState(SESSION_STATES.MONITORING);
+    await startSpeechEngineOnly();
+  }, [stopAllSpeech, startSpeechEngineOnly]);
 
   const togglePauseMonitoring = useCallback(() => {
     setIsPaused((prev) => {
@@ -668,19 +679,11 @@ export function HoldOnProvider({ children }) {
       if (next) {
         stopAllSpeech();
       } else if (monitoringSourceRef.current === 'mic') {
-        if (isAndroidNative()) {
-          startNativeSpeechMonitoring(prefs.speechLang || 'en-IN');
-        } else if (recognitionRef.current) {
-          try {
-            recognitionRef.current.start();
-          } catch {
-            // Ignore
-          }
-        }
+        startSpeechEngineOnly();
       }
       return next;
     });
-  }, [prefs.speechLang, stopAllSpeech]);
+  }, [stopAllSpeech, startSpeechEngineOnly]);
 
   const analyzeTranscriptText = useCallback(
     (rawText) => {
@@ -703,7 +706,6 @@ export function HoldOnProvider({ children }) {
     [isMonitoringActive, stopAllSpeech]
   );
 
-  // Demo Call playback
   const startDemoCall = useCallback(() => {
     stopAllSpeech();
     setTakeoverDismissedForSession(false);
@@ -728,27 +730,46 @@ export function HoldOnProvider({ children }) {
     setActivePage(NAV_PAGES.CALL_SHIELD);
   }, [stopAllSpeech]);
 
+  const stepDemoNext = useCallback(() => {
+    if (monitoringSource !== 'demo' || demoIndex >= DEMO_CALL_UTTERANCES.length) return;
+    const nextU = DEMO_CALL_UTTERANCES[demoIndex];
+    setSegments((prev) => [
+      ...prev,
+      {
+        id: `${nextU.id}-${Date.now()}`,
+        text: nextU.text,
+        speaker: nextU.speaker,
+        timestamp: new Date().toISOString(),
+        source: 'demo',
+      },
+    ]);
+    setDemoIndex((i) => i + 1);
+  }, [monitoringSource, demoIndex]);
+
   useEffect(() => {
     if (monitoringSource !== 'demo' || isPaused || takeoverOpen) return;
     if (demoIndex >= DEMO_CALL_UTTERANCES.length) return;
 
     const timer = setTimeout(() => {
-      const nextU = DEMO_CALL_UTTERANCES[demoIndex];
-      setSegments((prev) => [
-        ...prev,
-        {
-          id: `${nextU.id}-${Date.now()}`,
-          text: nextU.text,
-          speaker: nextU.speaker,
-          timestamp: new Date().toISOString(),
-          source: 'demo',
-        },
-      ]);
-      setDemoIndex((i) => i + 1);
+      stepDemoNext();
     }, 1800);
 
     return () => clearTimeout(timer);
-  }, [monitoringSource, isPaused, takeoverOpen, demoIndex]);
+  }, [monitoringSource, isPaused, takeoverOpen, demoIndex, stepDemoNext]);
+
+  // Incoming Call Banner actions
+  const answerIncomingCall = useCallback(() => {
+    setSessionState(SESSION_STATES.CALL_ACTIVE);
+    setActivePage(NAV_PAGES.CALL_SHIELD);
+  }, []);
+
+  const declineAndBlockIncomingCall = useCallback(() => {
+    if (activeCallerReport?.normalizedNumber) {
+      addToBlocklist(activeCallerReport.normalizedNumber, 'Declined & blocked incoming call');
+    }
+    setActiveCallerReport(null);
+    resetSession(false);
+  }, [activeCallerReport, addToBlocklist, resetSession]);
 
   const triggerManualTakeover = useCallback(() => {
     setTakeoverOpen(true);
@@ -785,6 +806,14 @@ export function HoldOnProvider({ children }) {
     });
   }, []);
 
+  const updateTrustedContact = useCallback((id, patch) => {
+    setTrustedContacts((prev) => {
+      const next = prev.map((c) => (c.id === id ? { ...c, ...patch } : c));
+      saveTrustedContacts(next);
+      return next;
+    });
+  }, []);
+
   const removeTrustedContact = useCallback((id) => {
     setTrustedContacts((prev) => {
       const next = prev.filter((c) => c.id !== id);
@@ -809,7 +838,6 @@ export function HoldOnProvider({ children }) {
     return `HoldOn Live Alert: I received a suspicious call${callerInfo} using ${tactics}. Please call me back on my regular number right now to verify.`;
   }, [lastReceipt, activeCallerReport]);
 
-  // Listen to native Android events injected by MainActivity.kt
   useEffect(() => {
     window.__onHoldOnNativeEvent = (event) => {
       if (!event || !event.type) return;
@@ -881,19 +909,24 @@ export function HoldOnProvider({ children }) {
     combinedContacts,
     trustedContacts,
     addTrustedContact,
+    updateTrustedContact,
     removeTrustedContact,
     blocklist,
     addToBlocklist,
     removeFromBlocklist,
     allowlist,
     addToAllowlist,
+    removeFromAllowlist,
     userReports,
     reportSuspiciousNumber,
     userCorrections,
     correctCallerClassification,
     numberHistory,
+    clearNumberHistory,
     activeCallerReport,
     checkPhoneNumber,
+    answerIncomingCall,
+    declineAndBlockIncomingCall,
     segments,
     interimTranscript,
     conversationAnalysis,
@@ -906,11 +939,13 @@ export function HoldOnProvider({ children }) {
     togglePauseMonitoring,
     analyzeTranscriptText,
     startDemoCall,
+    stepDemoNext,
     resetSession,
     takeoverOpen,
     triggerManualTakeover,
     dismissTakeoverToRecoveryOrCircle,
     lastReceipt,
+    updateReceiptCallerNumber,
     receiptNotes,
     setReceiptNotes,
     sharedMessageInput,
@@ -922,6 +957,7 @@ export function HoldOnProvider({ children }) {
     buildFamilyAlertText,
     activityStats,
     recordStatEvent,
+    resetActivityStats,
     nativeCaps,
     refreshNativeStatus,
     backendStatus,

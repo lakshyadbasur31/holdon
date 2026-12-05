@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  Ban,
   CheckCircle2,
   Link2,
   MessageSquareWarning,
   PhoneCall,
   PhoneIncoming,
+  RotateCcw,
   Search,
   Shield,
   ShieldAlert,
@@ -14,6 +16,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { NAV_PAGES, useHoldOn } from '../context/HoldOnContext';
+import { SESSION_STATES } from '../engine/agenticDecisionEngine';
 import { UI_STRINGS } from '../data/localization';
 import { requestCallScreeningRoleNative, simulateAndroidIncomingCall } from '../services/nativeBridge';
 
@@ -25,8 +28,11 @@ export default function HomePage() {
     sessionState,
     activeCallerReport,
     checkPhoneNumber,
+    answerIncomingCall,
+    declineAndBlockIncomingCall,
     startSpeakerphoneMonitoring,
     startDemoCall,
+    resetSession,
     nativeCaps,
     speakGuidance,
     trustedContacts,
@@ -45,11 +51,56 @@ export default function HomePage() {
   const handleIncomingSimulation = (num) => {
     checkPhoneNumber(num, { isIncomingCall: true });
     simulateAndroidIncomingCall(num);
-    setActivePage(NAV_PAGES.CALL_SHIELD);
   };
 
   return (
     <div className="space-y-6">
+      {/* Active Incoming Call Screening Card */}
+      {sessionState === SESSION_STATES.INCOMING_CALL && activeCallerReport && (
+        <section className="rounded-2xl border-2 border-amber-400 bg-amber-500/10 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-amber-300 text-xs font-bold uppercase tracking-wider">
+              <PhoneIncoming className="w-4 h-4" />
+              Incoming Call Screened
+            </div>
+            <span className="px-3 py-1 rounded-full text-xs font-bold bg-navy-950 border border-amber-400/50 text-white">
+              {activeCallerReport.classification}
+            </span>
+          </div>
+          <div className="font-mono text-xl font-bold text-white">
+            {activeCallerReport.normalizedNumber || 'Unknown / Withheld Number'}
+          </div>
+          <p className="text-xs text-slate-200">{activeCallerReport.evidence.join(' ')}</p>
+          <div className="flex flex-wrap gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                answerIncomingCall();
+                startSpeakerphoneMonitoring();
+              }}
+              className="px-4 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-navy-950 font-bold text-xs"
+            >
+              Answer & Monitor on Speakerphone
+            </button>
+            <button
+              type="button"
+              onClick={answerIncomingCall}
+              className="px-4 py-2.5 rounded-xl bg-navy-900 border border-slate-600 text-white font-semibold text-xs"
+            >
+              Open in Call Shield
+            </button>
+            <button
+              type="button"
+              onClick={declineAndBlockIncomingCall}
+              className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs inline-flex items-center gap-1.5"
+            >
+              <Ban className="w-3.5 h-3.5" />
+              Decline & Block
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Regional Language Warning Banner */}
       <div className="cyber-card rounded-2xl p-4 border-amber-500/35 bg-amber-500/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
@@ -117,10 +168,10 @@ export default function HomePage() {
               Phone-First Scam Protection · State: {sessionState}
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-              Incoming Call Intelligence & Real-Time Intervention
+              {strings.homeTitle}
             </h1>
             <p className="text-sm sm:text-base text-slate-300 max-w-2xl">
-              Screen suspicious callers before you answer, monitor speakerphone calls with explainable AI, and break psychological pressure before losing money.
+              {strings.homeSubtitle}
             </p>
           </div>
 
@@ -141,6 +192,16 @@ export default function HomePage() {
             >
               Run Demo Call
             </button>
+            {sessionState !== SESSION_STATES.IDLE && (
+              <button
+                type="button"
+                onClick={() => resetSession(false)}
+                className="min-h-[52px] px-4 py-3 rounded-xl bg-navy-950 border border-slate-700 text-slate-300 text-sm inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-4 h-4" />
+                Reset
+              </button>
+            )}
           </div>
         </div>
 
@@ -257,7 +318,7 @@ export default function HomePage() {
             <p className="text-xs text-slate-300 leading-relaxed">
               {nativeCaps.isAndroid
                 ? 'HoldOn Live uses Android CallScreeningService to classify incoming calls before you pick up—without modifying dialer calls illegally.'
-                : 'Running in browser preview mode. Install the Android APK to enable native Android CallScreeningService pre-answer alerts and Contacts lookup.'}
+                : 'Running in web browser mode. Install the Android APK for native CallScreeningService pre-answer alerts and device Contacts matching.'}
             </p>
           </div>
 

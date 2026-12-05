@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  AlertOctagon,
   Ban,
   BrainCircuit,
   CheckCircle2,
@@ -8,7 +7,7 @@ import {
   Flag,
   Mic,
   Pause,
-  PhoneCall,
+  PhoneIncoming,
   Play,
   RotateCcw,
   Search,
@@ -16,6 +15,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Square,
+  StepForward,
   Volume2,
   X,
 } from 'lucide-react';
@@ -23,24 +23,49 @@ import PressureRing from '../components/PressureRing';
 import PlaybookTracker from '../components/PlaybookTracker';
 import TacticDetectors from '../components/TacticDetectors';
 import { CALLER_CLASSIFICATIONS } from '../engine/callerReputationEngine';
-import { INTERVENTION_LEVELS } from '../engine/agenticDecisionEngine';
+import { INTERVENTION_LEVELS, SESSION_STATES } from '../engine/agenticDecisionEngine';
 import { NAV_PAGES, useHoldOn } from '../context/HoldOnContext';
 
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const QUICK_SAMPLE_UTTERANCES = [
+  {
+    label: 'Digital Arrest',
+    text: 'This is Inspector Sharma from CBI. Your Aadhaar is in money laundering. Do not tell your family and share your OTP now.',
+  },
+  {
+    label: 'Hinglish Scam',
+    text: 'Police station se bol rahe hain. Abhi OTP bataiye warna aapka account block ho jayega. Kisi ko mat batana.',
+  },
+  {
+    label: 'Kannada Scam',
+    text: 'Nimma account block agutte, bega OTP heli. Idu confidential, yaarigu helbedi.',
+  },
+  {
+    label: 'Safe OTP Control',
+    text: 'Remember, I will never share my OTP or PIN with anyone on a phone call.',
+  },
+];
+
 export default function CallShieldPage() {
   const {
+    sessionState,
     activeCallerReport,
     checkPhoneNumber,
+    answerIncomingCall,
+    declineAndBlockIncomingCall,
     blocklist,
     addToBlocklist,
     removeFromBlocklist,
+    allowlist,
     addToAllowlist,
+    removeFromAllowlist,
     reportSuspiciousNumber,
     correctCallerClassification,
     numberHistory,
+    clearNumberHistory,
     monitoringSource,
     isMonitoringActive,
     isPaused,
@@ -56,6 +81,7 @@ export default function CallShieldPage() {
     togglePauseMonitoring,
     analyzeTranscriptText,
     startDemoCall,
+    stepDemoNext,
     resetSession,
     triggerManualTakeover,
     setActivePage,
@@ -65,11 +91,16 @@ export default function CallShieldPage() {
   const [pasteText, setPasteText] = useState('');
   const [inspectedEvidence, setInspectedEvidence] = useState(null);
   const [callerTab, setCallerTab] = useState('reputation'); // 'reputation' | 'history' | 'lists'
+  const [allowPhone, setAllowPhone] = useState('');
+  const [allowLabel, setAllowLabel] = useState('');
+  const [allowEvidence, setAllowEvidence] = useState('');
+  const [callerActionNotice, setCallerActionNotice] = useState('');
 
   const handleLookup = (e) => {
     e.preventDefault();
     if (!lookupInput.trim()) return;
     checkPhoneNumber(lookupInput.trim(), { isIncomingCall: false });
+    setCallerTab('reputation');
   };
 
   const handlePasteAnalyze = (e) => {
@@ -77,6 +108,11 @@ export default function CallShieldPage() {
     if (!pasteText.trim()) return;
     analyzeTranscriptText(pasteText);
     setPasteText('');
+  };
+
+  const showNotice = (msg) => {
+    setCallerActionNotice(msg);
+    setTimeout(() => setCallerActionNotice(''), 2500);
   };
 
   const renderHighlightedSegment = (segText, segIdx) => {
@@ -133,6 +169,44 @@ export default function CallShieldPage() {
 
   return (
     <div className="space-y-6">
+      {/* INCOMING CALL PRE-ANSWER SCREENING PROMPT */}
+      {sessionState === SESSION_STATES.INCOMING_CALL && activeCallerReport && (
+        <section className="rounded-2xl border-2 border-amber-400 bg-amber-500/10 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-xs font-bold uppercase text-amber-300">
+              <PhoneIncoming className="w-4 h-4" />
+              Pre-Answer Incoming Call Alert
+            </span>
+            <span className={`px-3 py-1 rounded-full text-xs font-bold border ${callerBadgeColor}`}>
+              {activeCallerReport.classification}
+            </span>
+          </div>
+          <p className="text-xs text-slate-200">
+            Number <span className="font-mono font-bold text-white">{activeCallerReport.normalizedNumber}</span> · {activeCallerReport.evidence[0]}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                answerIncomingCall();
+                startSpeakerphoneMonitoring();
+              }}
+              className="px-4 py-2 rounded-xl bg-cyan-400 text-navy-950 font-bold text-xs"
+            >
+              Answer & Start Speakerphone Monitor
+            </button>
+            <button
+              type="button"
+              onClick={declineAndBlockIncomingCall}
+              className="px-4 py-2 rounded-xl bg-red-600 text-white font-bold text-xs inline-flex items-center gap-1.5"
+            >
+              <Ban className="w-3.5 h-3.5" />
+              Decline & Block
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* SCORE A: CALLER REPUTATION INTELLIGENCE */}
       <section className="cyber-card rounded-2xl p-5 md:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -143,11 +217,11 @@ export default function CallShieldPage() {
             <h2 className="text-xl font-bold text-white">Caller Reputation & Number Check</h2>
           </div>
 
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {[
               { id: 'reputation', label: 'Caller Check' },
               { id: 'history', label: `History (${numberHistory.length})` },
-              { id: 'lists', label: `Block/Allow (${blocklist.length})` },
+              { id: 'lists', label: `Block/Allow (${blocklist.length + allowlist.length})` },
             ].map((t) => (
               <button
                 key={t.id}
@@ -165,6 +239,12 @@ export default function CallShieldPage() {
           </div>
         </div>
 
+        {callerActionNotice && (
+          <div className="rounded-xl bg-teal-500/15 border border-teal-500/40 px-3.5 py-2 text-xs text-teal-200">
+            {callerActionNotice}
+          </div>
+        )}
+
         {callerTab === 'reputation' && (
           <div className="space-y-4">
             <form onSubmit={handleLookup} className="flex flex-col sm:flex-row gap-2.5">
@@ -172,7 +252,7 @@ export default function CallShieldPage() {
                 type="tel"
                 value={lookupInput}
                 onChange={(e) => setLookupInput(e.target.value)}
-                placeholder="Search any phone number manually..."
+                placeholder="Search any phone number manually (e.g. +919999001122 or 1930)"
                 aria-label="Search phone number"
                 className="flex-1 min-h-[48px] rounded-xl bg-navy-950 border border-slate-700 px-3.5 text-sm text-white"
               />
@@ -220,7 +300,11 @@ export default function CallShieldPage() {
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => addToBlocklist(activeCallerReport.normalizedNumber, 'Blocked from Call Shield')}
+                      onClick={() => {
+                        addToBlocklist(activeCallerReport.normalizedNumber, 'Blocked from Call Shield');
+                        checkPhoneNumber(activeCallerReport.normalizedNumber, { isIncomingCall: false });
+                        showNotice(`${activeCallerReport.normalizedNumber} added to personal blocklist.`);
+                      }}
                       className="px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-200 text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       <Ban className="w-3.5 h-3.5" />
@@ -228,7 +312,11 @@ export default function CallShieldPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => addToAllowlist(activeCallerReport.normalizedNumber, 'Trusted Number')}
+                      onClick={() => {
+                        addToAllowlist(activeCallerReport.normalizedNumber, 'Trusted Number');
+                        checkPhoneNumber(activeCallerReport.normalizedNumber, { isIncomingCall: false });
+                        showNotice(`${activeCallerReport.normalizedNumber} added to allowlist.`);
+                      }}
                       className="px-3 py-2 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/40 text-teal-200 text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       <ShieldCheck className="w-3.5 h-3.5" />
@@ -236,7 +324,10 @@ export default function CallShieldPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => reportSuspiciousNumber(activeCallerReport.normalizedNumber)}
+                      onClick={() => {
+                        reportSuspiciousNumber(activeCallerReport.normalizedNumber);
+                        showNotice(`Reported ${activeCallerReport.normalizedNumber} locally as suspicious.`);
+                      }}
                       className="px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       <Flag className="w-3.5 h-3.5" />
@@ -249,6 +340,7 @@ export default function CallShieldPage() {
                       onChange={(e) => {
                         if (e.target.value) {
                           correctCallerClassification(activeCallerReport.normalizedNumber, e.target.value);
+                          showNotice(`Updated classification to ${e.target.value}.`);
                         }
                       }}
                       className="px-3 py-2 rounded-xl bg-navy-900 border border-slate-700 text-xs text-slate-200"
@@ -272,56 +364,147 @@ export default function CallShieldPage() {
         )}
 
         {callerTab === 'history' && (
-          <div className="space-y-2 max-h-60 overflow-y-auto">
-            {numberHistory.length === 0 ? (
-              <p className="text-xs text-slate-400">No numbers checked yet.</p>
-            ) : (
-              numberHistory.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-navy-950 border border-slate-800 px-3.5 py-2.5 text-xs"
+          <div className="space-y-3">
+            <div className="flex justify-between items-center">
+              <span className="text-xs text-slate-400">Recent number checks</span>
+              {numberHistory.length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearNumberHistory}
+                  className="text-xs text-amber-300 underline"
                 >
-                  <div>
-                    <span className="font-mono font-bold text-white">{item.number}</span>
-                    <span className="text-slate-400 ml-2">{new Date(item.checkedAt).toLocaleString()}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      checkPhoneNumber(item.number, { isIncomingCall: false });
-                      setCallerTab('reputation');
-                    }}
-                    className="text-cyan-300 font-semibold hover:underline"
+                  Clear History
+                </button>
+              )}
+            </div>
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {numberHistory.length === 0 ? (
+                <p className="text-xs text-slate-400">No numbers checked yet.</p>
+              ) : (
+                numberHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-navy-950 border border-slate-800 px-3.5 py-2.5 text-xs"
                   >
-                    {item.classification}
-                  </button>
-                </div>
-              ))
-            )}
+                    <div>
+                      <span className="font-mono font-bold text-white">{item.number}</span>
+                      <span className="text-slate-400 ml-2">{new Date(item.checkedAt).toLocaleString()}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        checkPhoneNumber(item.number, { isIncomingCall: false });
+                        setCallerTab('reputation');
+                      }}
+                      className="text-cyan-300 font-semibold hover:underline"
+                    >
+                      {item.classification}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         )}
 
         {callerTab === 'lists' && (
-          <div className="space-y-2 max-h-60 overflow-y-auto">
-            {blocklist.length === 0 ? (
-              <p className="text-xs text-slate-400">Your personal blocklist is empty.</p>
-            ) : (
-              blocklist.map((b) => (
-                <div
-                  key={b.phone}
-                  className="flex items-center justify-between rounded-xl bg-navy-950 border border-slate-800 px-3.5 py-2.5 text-xs"
-                >
-                  <span className="font-mono text-red-200">{b.phone} — {b.note}</span>
-                  <button
-                    type="button"
-                    onClick={() => removeFromBlocklist(b.phone)}
-                    className="text-slate-400 hover:text-white underline"
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))
-            )}
+          <div className="space-y-4">
+            {/* Add Trusted / Verified Business Form */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!allowPhone.trim()) return;
+                addToAllowlist(allowPhone.trim(), allowLabel.trim() || 'Trusted Number', allowEvidence.trim());
+                showNotice(`Added ${allowPhone.trim()} to allowlist.`);
+                setAllowPhone('');
+                setAllowLabel('');
+                setAllowEvidence('');
+              }}
+              className="rounded-xl bg-navy-950 border border-slate-800 p-3.5 space-y-2"
+            >
+              <div className="text-xs font-bold text-white">Add Trusted Number / Verified Business</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="tel"
+                  required
+                  value={allowPhone}
+                  onChange={(e) => setAllowPhone(e.target.value)}
+                  placeholder="Phone number"
+                  className="rounded-lg bg-navy-900 border border-slate-700 px-2.5 py-2 text-xs text-white"
+                />
+                <input
+                  type="text"
+                  value={allowLabel}
+                  onChange={(e) => setAllowLabel(e.target.value)}
+                  placeholder="Label (e.g. HDFC Branch)"
+                  className="rounded-lg bg-navy-900 border border-slate-700 px-2.5 py-2 text-xs text-white"
+                />
+                <input
+                  type="text"
+                  value={allowEvidence}
+                  onChange={(e) => setAllowEvidence(e.target.value)}
+                  placeholder="Verification evidence (optional)"
+                  className="rounded-lg bg-navy-900 border border-slate-700 px-2.5 py-2 text-xs text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                className="px-3.5 py-2 rounded-lg bg-teal-400 text-navy-950 font-bold text-xs"
+              >
+                Save to Allowlist
+              </button>
+            </form>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-red-300">Personal Blocklist ({blocklist.length})</div>
+                {blocklist.length === 0 ? (
+                  <p className="text-xs text-slate-400">Blocklist is empty.</p>
+                ) : (
+                  blocklist.map((b) => (
+                    <div
+                      key={b.phone}
+                      className="flex items-center justify-between rounded-xl bg-navy-950 border border-slate-800 px-3 py-2 text-xs"
+                    >
+                      <span className="font-mono text-red-200">{b.phone}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeFromBlocklist(b.phone)}
+                        className="text-slate-400 hover:text-white underline"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-teal-300">Personal Allowlist ({allowlist.length})</div>
+                {allowlist.length === 0 ? (
+                  <p className="text-xs text-slate-400">Allowlist is empty.</p>
+                ) : (
+                  allowlist.map((a) => (
+                    <div
+                      key={a.phone}
+                      className="flex items-center justify-between rounded-xl bg-navy-950 border border-slate-800 px-3 py-2 text-xs"
+                    >
+                      <div>
+                        <span className="font-mono text-teal-200">{a.phone}</span>
+                        <span className="text-slate-400 ml-1.5">({a.label})</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeFromAllowlist(a.phone)}
+                        className="text-slate-400 hover:text-white underline"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
         )}
       </section>
@@ -380,14 +563,33 @@ export default function CallShieldPage() {
                 Demo Call
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={() => resetSession(true)}
-                className="min-h-[48px] px-4 py-2.5 rounded-xl bg-navy-800 border border-cyan-500/40 text-cyan-200 font-semibold text-sm inline-flex items-center gap-2"
-              >
-                <RotateCcw className="w-4 h-4" />
-                End Demo ({demoIndex}/{demoTotal})
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={togglePauseMonitoring}
+                  className="min-h-[48px] px-3.5 py-2.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-200 font-bold text-xs inline-flex items-center gap-1.5"
+                >
+                  {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                  {isPaused ? 'Resume' : 'Pause'}
+                </button>
+                <button
+                  type="button"
+                  onClick={stepDemoNext}
+                  disabled={demoIndex >= demoTotal}
+                  className="min-h-[48px] px-3.5 py-2.5 rounded-xl bg-navy-800 disabled:opacity-40 border border-slate-700 text-white font-semibold text-xs inline-flex items-center gap-1.5"
+                >
+                  <StepForward className="w-4 h-4" />
+                  Next ({demoIndex}/{demoTotal})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => resetSession(true)}
+                  className="min-h-[48px] px-3.5 py-2.5 rounded-xl bg-navy-950 border border-cyan-500/40 text-cyan-200 font-semibold text-xs inline-flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  End Demo
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -448,6 +650,15 @@ export default function CallShieldPage() {
               >
                 View Scam Receipt
               </button>
+              {isMonitoringActive && (
+                <button
+                  type="button"
+                  onClick={() => resetSession(true)}
+                  className="px-3.5 py-2 rounded-xl bg-navy-950/80 border border-slate-700 text-slate-300 text-xs"
+                >
+                  Clear / Stop
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -489,7 +700,7 @@ export default function CallShieldPage() {
             <div className="rounded-xl bg-navy-950/90 border border-slate-800 p-4 max-h-64 overflow-y-auto space-y-2.5">
               {segments.length === 0 && !interimTranscript ? (
                 <p className="text-sm text-slate-400">
-                  No active transcript yet. Tap “Start Speakerphone Monitor”, “Demo Call”, or paste call text below.
+                  No active transcript yet. Tap “Start Speakerphone Monitor”, “Demo Call”, or paste/pick a sample below.
                 </p>
               ) : (
                 segments.map((seg, idx) => (
@@ -504,7 +715,6 @@ export default function CallShieldPage() {
               )}
             </div>
 
-            {/* Inspected Phrase Detail Box */}
             {inspectedEvidence && (
               <div className="rounded-xl bg-navy-900 border border-cyan-500/50 p-4 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between">
@@ -527,8 +737,22 @@ export default function CallShieldPage() {
               </div>
             )}
 
+            {/* Quick sample utterance test chips */}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {QUICK_SAMPLE_UTTERANCES.map((s) => (
+                <button
+                  key={s.label}
+                  type="button"
+                  onClick={() => analyzeTranscriptText(s.text)}
+                  className="px-2.5 py-1 rounded-lg bg-navy-950 hover:bg-navy-800 border border-slate-700 text-[11px] text-slate-200"
+                >
+                  Test: {s.label}
+                </button>
+              ))}
+            </div>
+
             {/* Paste Fallback */}
-            <form onSubmit={handlePasteAnalyze} className="flex flex-col sm:flex-row gap-2 pt-1">
+            <form onSubmit={handlePasteAnalyze} className="flex flex-col sm:flex-row gap-2">
               <textarea
                 rows={2}
                 value={pasteText}

@@ -25,6 +25,9 @@ export const UI_STRINGS = {
     hangUpBtn: 'Hang Up Help',
     elderlyModeOn: 'Simple Senior Mode: ON',
     elderlyModeOff: 'Simple Senior Mode: OFF',
+    homeTitle: 'Incoming Call Intelligence & Real-Time Intervention',
+    homeSubtitle:
+      'Screen suspicious callers before you answer, monitor speakerphone calls with explainable AI, and break psychological pressure before losing money.',
     regionalWarning:
       'Never share OTPs, PINs, or transfer money to a "safe account". Real police and banks never force secrecy.',
   },
@@ -42,6 +45,9 @@ export const UI_STRINGS = {
     hangUpBtn: 'कॉल काटें मदद',
     elderlyModeOn: 'सरल वरिष्ठ मोड: चालू',
     elderlyModeOff: 'सरल वरिष्ठ मोड: बंद',
+    homeTitle: 'कॉल आने से पहले जांच और रीयल-टाइम सुरक्षा',
+    homeSubtitle:
+      'कॉल उठाने से पहले संदिग्ध नंबर की जांच करें, स्पीकरफोन पर कॉल के दबाव को पहचानें, और पैसे खोने से पहले सुरक्षित कदम उठाएं।',
     regionalWarning:
       'कभी भी OTP, PIN या पासवर्ड न बताएं। असली पुलिस या बैंक "सेफ अकाउंट" में पैसे ट्रांसफर करने को नहीं कहते।',
   },
@@ -59,6 +65,9 @@ export const UI_STRINGS = {
     hangUpBtn: 'Hang Up Help',
     elderlyModeOn: 'Simple Senior Mode: ON',
     elderlyModeOff: 'Simple Senior Mode: OFF',
+    homeTitle: 'Incoming Call Check aur Real-Time Scam Safety',
+    homeSubtitle:
+      'Call uthane se pehle number check karein, speakerphone par call ka pressure dekhein, aur bina panic hue sahi faisla lein.',
     regionalWarning:
       'Kabhi bhi OTP, PIN ya password mat batana. Asli police ya bank "safe account" mein paise transfer karne ko nahi kehte.',
   },
@@ -76,6 +85,9 @@ export const UI_STRINGS = {
     hangUpBtn: 'ಕರೆ ನಿಲ್ಲಿಸಲು ಸಹಾಯ',
     elderlyModeOn: 'ಸರಳ ಹಿರಿಯರ ಮೋಡ್: ಚಾಲೂ',
     elderlyModeOff: 'ಸರಳ ಹಿರಿಯರ ಮೋಡ್: ಬಂದ್',
+    homeTitle: 'ಕರೆ ಬರುವ ಮೊದಲೇ ಗುರುತಿಸುವಿಕೆ ಮತ್ತು ತಕ್ಷಣದ ರಕ್ಷಣೆ',
+    homeSubtitle:
+      'ಕರೆ ಸ್ವೀಕರಿಸುವ ಮೊದಲು ಅನುಮಾನಾಸ್ಪದ ಸಂಖ್ಯೆಗಳನ್ನು ಪರಿಶೀಲಿಸಿ, ಸ್ಪೀಕರ್‌ಫೋನ್ ಮೂಲಕ ಕರೆಯ ಒತ್ತಡವನ್ನು ಗುರುತಿಸಿ ಸುರಕ್ಷಿತವಾಗಿರಿ.',
     regionalWarning:
       'ಯಾವತ್ತೂ OTP, PIN ಹೇಳಬೇಡಿ ಮತ್ತು "ಸೇಫ್ ಅಕೌಂಟ್" ಗೆ ಹಣ ಕಳುಹಿಸಬೇಡಿ. ನಿಜವಾದ ಪೊಲೀಸರು ಅಥವಾ ಬ್ಯಾಂಕ್ ರಹಸ್ಯವಾಗಿ ಇಡಲು ಹೇಳುವುದಿಲ್ಲ.',
   },

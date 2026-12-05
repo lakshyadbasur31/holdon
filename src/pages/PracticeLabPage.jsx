@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Award, BookOpen, CheckCircle2, Send, ShieldAlert } from 'lucide-react';
+import { Award, BookOpen, CheckCircle2, RotateCcw, Send, ShieldAlert } from 'lucide-react';
 import { DRILL_SCENARIOS } from '../data/demoScenarios';
 import { PRACTICE_QUIZZES, REGIONAL_SAMPLE_PHRASES } from '../data/localization';
 import { requestDrillTurn } from '../services/api';
@@ -10,7 +10,7 @@ const TOTAL_TURNS = 6;
 function evaluateCustomResponseLocally(text, turnData) {
   const lower = text.toLowerCase();
   const safeSignals =
-    /\b(hang up|end this call|verify|independently|never share|won't share|not sharing|call 1930|call 112|visit.*branch|official|no otp|won't transfer|not transferring|family|lawyer|scam|fraud)\b/i.test(
+    /\b(hang up|end this call|verify|independently|never share|won't share|not sharing|call 1930|call 112|visit.*branch|official|no otp|won't transfer|not transferring|family|lawyer|scam|fraud|codeword)\b/i.test(
       lower
     );
   const riskySignals =
@@ -26,10 +26,7 @@ function evaluateCustomResponseLocally(text, turnData) {
 export default function PracticeLabPage() {
   const { backendStatus, recordStatEvent, startDemoCall } = useHoldOn();
 
-  // Quiz state
   const [quizAnswers, setQuizAnswers] = useState({});
-
-  // 6-turn drill state
   const [scenarioId, setScenarioId] = useState(DRILL_SCENARIOS[0].id);
   const [drillState, setDrillState] = useState('setup');
   const [currentTurn, setCurrentTurn] = useState(1);
@@ -42,7 +39,6 @@ export default function PracticeLabPage() {
 
   const scenario = DRILL_SCENARIOS.find((s) => s.id === scenarioId) || DRILL_SCENARIOS[0];
   const scriptedTurnObj = scenario.turns[currentTurn - 1];
-
   const quizCorrectCount = PRACTICE_QUIZZES.filter((q) => quizAnswers[q.id] === q.correctIndex).length;
 
   const startDrill = () => {
@@ -56,7 +52,7 @@ export default function PracticeLabPage() {
     setDrillState('active');
   };
 
-  const finishDrill = (completedHistory, report) => {
+  const finishDrill = (report) => {
     setFinalReport(report);
     setDrillState('finished');
     setLoading(false);
@@ -99,15 +95,17 @@ export default function PracticeLabPage() {
           history: nextHistory,
         });
         if (aiEval?.available && aiEval.evaluation) {
-          finishDrill(nextHistory, aiEval.evaluation);
+          finishDrill(aiEval.evaluation);
           return;
         }
       }
       const rawScore = nextHistory.reduce((sum, item) => sum + (item.turnScore || 0), 0);
       const coolHeadScore = Math.min(100, Math.max(0, Math.round(rawScore)));
-      finishDrill(nextHistory, {
+      finishDrill({
         coolHeadScore,
         tacticsIdentified: [...new Set(nextHistory.filter((h) => h.safe).flatMap((h) => h.tactics))],
+        missedWarnings: nextHistory.filter((h) => !h.safe).map((h) => `Turn ${h.turn}: ${h.turnFeedback}`),
+        safeDecisions: nextHistory.filter((h) => h.safe).map((h) => `Turn ${h.turn}: ${h.turnFeedback}`),
         feedback:
           coolHeadScore >= 80
             ? 'Strong composure! You resisted urgency and verified independently.'
@@ -129,6 +127,15 @@ export default function PracticeLabPage() {
         userResponse: replyText.trim(),
       });
       if (aiRes?.available && aiRes.scammerMessage) {
+        if (aiRes.turnFeedback) {
+          const updated = [...nextHistory];
+          updated[updated.length - 1] = {
+            ...updated[updated.length - 1],
+            turnFeedback: aiRes.turnFeedback,
+            turnScore: Math.min(18, Math.max(0, Number(aiRes.turnScore) || localEval.score)),
+          };
+          setHistory(updated);
+        }
         setCurrentScammerLine(aiRes.scammerMessage);
         setCurrentTactics(aiRes.tacticsUsed?.length ? aiRes.tacticsUsed : nextScripted.tactics);
         setCurrentTurn(nextTurnNumber);
@@ -176,9 +183,20 @@ export default function PracticeLabPage() {
       <section className="cyber-card rounded-2xl p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold text-white">Spot the Scam Challenges</h2>
-          <span className="font-mono text-xs text-cyan-300">
-            Score: {quizCorrectCount} / {PRACTICE_QUIZZES.length}
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="font-mono text-xs text-cyan-300">
+              Score: {quizCorrectCount} / {PRACTICE_QUIZZES.length}
+            </span>
+            {Object.keys(quizAnswers).length > 0 && (
+              <button
+                type="button"
+                onClick={() => setQuizAnswers({})}
+                className="text-xs text-slate-400 underline"
+              >
+                Reset Quiz
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -226,7 +244,7 @@ export default function PracticeLabPage() {
 
         {drillState === 'setup' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {DRILL_SCENARIOS.map((sc) => (
                 <button
                   key={sc.id}
@@ -236,6 +254,7 @@ export default function PracticeLabPage() {
                     sc.id === scenarioId ? 'border-cyan-400 bg-cyan-500/10' : 'border-slate-800 bg-navy-950'
                   }`}
                 >
+                  <div className="text-[11px] font-bold uppercase text-cyan-300 mb-1">{sc.difficulty}</div>
                   <div className="font-bold text-white text-sm">{sc.title}</div>
                   <p className="text-xs text-slate-400 mt-1">{sc.description}</p>
                 </button>
@@ -246,61 +265,88 @@ export default function PracticeLabPage() {
               onClick={startDrill}
               className="min-h-[48px] px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-teal-400 text-navy-950 font-bold text-sm"
             >
-              Start 6-Turn Drill
+              Start 6-Turn Drill: {scenario.title}
             </button>
           </div>
         )}
 
         {drillState === 'active' && scriptedTurnObj && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between text-xs font-mono text-cyan-300">
-              <span>Turn {currentTurn} / {TOTAL_TURNS}</span>
-              <span>Tactics: {currentTactics.join(', ')}</span>
-            </div>
-            <div className="rounded-xl bg-amber-500/10 border border-amber-500/40 p-4 text-base font-semibold text-white">
-              “{currentScammerLine}”
-            </div>
-            <div className="space-y-2">
-              {scriptedTurnObj.options.map((opt, i) => (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-8 space-y-4">
+              <div className="flex items-center justify-between text-xs font-mono text-cyan-300">
+                <span>Turn {currentTurn} / {TOTAL_TURNS} · Tactics: {currentTactics.join(', ')}</span>
                 <button
-                  key={i}
                   type="button"
-                  disabled={loading}
-                  onClick={() => submitReply(opt.label, opt)}
-                  className="w-full text-left p-3 rounded-xl bg-navy-950 hover:bg-navy-800 border border-slate-700 text-sm text-slate-100"
+                  onClick={() => setDrillState('setup')}
+                  className="text-slate-400 hover:text-white underline"
                 >
-                  {opt.label}
+                  Change Scenario
                 </button>
-              ))}
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                submitReply(customReply);
-              }}
-              className="flex gap-2"
-            >
-              <input
-                type="text"
-                value={customReply}
-                onChange={(e) => setCustomReply(e.target.value)}
-                placeholder="Or type your own fictional reply..."
-                className="flex-1 rounded-xl bg-navy-950 border border-slate-700 px-3 py-2 text-sm text-white"
-              />
-              <button
-                type="submit"
-                disabled={loading || !customReply.trim()}
-                className="px-4 py-2 rounded-xl bg-cyan-500 text-navy-950 font-bold text-sm inline-flex items-center gap-1.5"
+              </div>
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/40 p-4 text-base font-semibold text-white">
+                “{currentScammerLine}”
+              </div>
+              <div className="space-y-2">
+                {scriptedTurnObj.options.map((opt, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => submitReply(opt.label, opt)}
+                    className="w-full text-left p-3 rounded-xl bg-navy-950 hover:bg-navy-800 border border-slate-700 text-sm text-slate-100"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitReply(customReply);
+                }}
+                className="flex gap-2"
               >
-                <Send className="w-4 h-4" />
-                Reply
-              </button>
-            </form>
+                <input
+                  type="text"
+                  value={customReply}
+                  onChange={(e) => setCustomReply(e.target.value)}
+                  placeholder="Or type your own fictional reply..."
+                  className="flex-1 rounded-xl bg-navy-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={loading || !customReply.trim()}
+                  className="px-4 py-2 rounded-xl bg-cyan-500 text-navy-950 font-bold text-sm inline-flex items-center gap-1.5"
+                >
+                  <Send className="w-4 h-4" />
+                  Reply
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-4 rounded-xl bg-navy-950 border border-slate-800 p-4 space-y-2 max-h-96 overflow-y-auto">
+              <div className="text-xs font-bold uppercase text-slate-400">Turn-by-Turn Coaching</div>
+              {history.length === 0 ? (
+                <p className="text-xs text-slate-500">Reply to Turn 1 for instant feedback.</p>
+              ) : (
+                history.map((h) => (
+                  <div
+                    key={h.turn}
+                    className={`rounded-lg p-2.5 border text-xs ${
+                      h.safe ? 'border-teal-500/35 bg-teal-500/10 text-teal-100' : 'border-amber-500/35 bg-amber-500/10 text-amber-100'
+                    }`}
+                  >
+                    <div className="font-bold">Turn {h.turn}</div>
+                    <p className="text-slate-300 mt-0.5">{h.turnFeedback}</p>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         )}
 
         {drillState === 'finished' && finalReport && (
-          <div className="rounded-2xl bg-navy-950 border border-cyan-500/40 p-5 space-y-3">
+          <div className="rounded-2xl bg-navy-950 border border-cyan-500/40 p-5 space-y-4">
             <div className="flex items-center gap-2 text-cyan-300 text-xs font-bold uppercase">
               <Award className="w-4 h-4" />
               Cool Head Score
@@ -309,17 +355,53 @@ export default function PracticeLabPage() {
               {finalReport.coolHeadScore} / 100
             </div>
             <p className="text-sm text-slate-200">{finalReport.feedback}</p>
-            <p className="text-xs text-teal-300">
-              <CheckCircle2 className="w-3.5 h-3.5 inline mr-1" />
-              Next time: {finalReport.nextTimeAdvice}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-xl bg-navy-900 border border-slate-800 p-3 space-y-1">
+                <div className="font-bold text-teal-300 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Safe Decisions ({finalReport.safeDecisions?.length || 0})
+                </div>
+                {(finalReport.safeDecisions || []).map((d, i) => (
+                  <p key={i} className="text-slate-300">• {d}</p>
+                ))}
+              </div>
+              <div className="rounded-xl bg-navy-900 border border-slate-800 p-3 space-y-1">
+                <div className="font-bold text-amber-300 flex items-center gap-1.5">
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  Missed Warnings ({finalReport.missedWarnings?.length || 0})
+                </div>
+                {finalReport.missedWarnings?.length ? (
+                  finalReport.missedWarnings.map((m, i) => (
+                    <p key={i} className="text-slate-300">• {m}</p>
+                  ))
+                ) : (
+                  <p className="text-teal-300">No warning signs missed!</p>
+                )}
+              </div>
+            </div>
+
+            <p className="text-xs text-cyan-200">
+              <strong>Next time:</strong> {finalReport.nextTimeAdvice}
             </p>
-            <button
-              type="button"
-              onClick={startDrill}
-              className="px-5 py-2.5 rounded-xl bg-cyan-500 text-navy-950 font-bold text-sm"
-            >
-              Try Again
-            </button>
+
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={startDrill}
+                className="px-5 py-2.5 rounded-xl bg-cyan-500 text-navy-950 font-bold text-sm inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-4 h-4" />
+                Try Again
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrillState('setup')}
+                className="px-5 py-2.5 rounded-xl bg-navy-800 border border-slate-700 text-white font-semibold text-sm"
+              >
+                Pick Another Scenario
+              </button>
+            </div>
           </div>
         )}
       </section>

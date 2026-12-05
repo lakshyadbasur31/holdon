@@ -1,10 +1,18 @@
 import React, { useState } from 'react';
-import { BarChart3, Check, Copy, FileText, Printer, Share2 } from 'lucide-react';
+import { BarChart3, Check, Copy, Download, FileText, Printer, Share2, Trash2 } from 'lucide-react';
 import { useHoldOn } from '../context/HoldOnContext';
 import { exportReceiptViaAndroidPrint, shareTextExternally } from '../services/nativeBridge';
 
 export default function ActivityPage() {
-  const { activityStats, lastReceipt, receiptNotes, setReceiptNotes, startDemoCall } = useHoldOn();
+  const {
+    activityStats,
+    resetActivityStats,
+    lastReceipt,
+    updateReceiptCallerNumber,
+    receiptNotes,
+    setReceiptNotes,
+    startDemoCall,
+  } = useHoldOn();
   const [copied, setCopied] = useState(false);
 
   const buildReceiptText = () => {
@@ -43,16 +51,38 @@ export default function ActivityPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleDownloadTxt = () => {
+    const txt = buildReceiptText();
+    if (!txt) return;
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `holdon-receipt-${Date.now()}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6">
       {/* Personal Security Dashboard — Genuine user metrics only */}
       <section data-no-print="true" className="cyber-card rounded-2xl p-5 md:p-6 space-y-4">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-cyan-300 text-xs font-bold uppercase tracking-wider">
             <BarChart3 className="w-4 h-4" />
             Personal Security Dashboard
           </div>
-          <span className="text-[11px] text-slate-400">Real usage metrics only</span>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] text-slate-400">Real usage metrics only</span>
+            <button
+              type="button"
+              onClick={resetActivityStats}
+              className="text-[11px] text-slate-400 hover:text-white inline-flex items-center gap-1 underline"
+            >
+              <Trash2 className="w-3 h-3" />
+              Reset Stats
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
@@ -123,11 +153,19 @@ export default function ActivityPage() {
           </div>
 
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-            <div className="rounded-xl bg-navy-950 border border-slate-800 p-3">
+            <div className="rounded-xl bg-navy-950 border border-slate-800 p-3 space-y-1.5">
               <dt className="text-xs text-slate-400">Caller Number & Classification</dt>
-              <dd className="font-mono font-bold text-white mt-0.5">
+              <dd className="font-mono font-bold text-white">
                 {lastReceipt.callerNumber} · {lastReceipt.callerClassification}
               </dd>
+              <input
+                data-no-print="true"
+                type="tel"
+                value={lastReceipt.callerNumber === 'Not entered' ? '' : lastReceipt.callerNumber}
+                onChange={(e) => updateReceiptCallerNumber(e.target.value)}
+                placeholder="Edit or enter caller number (optional)"
+                className="w-full rounded-lg bg-navy-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white font-mono"
+              />
             </div>
             <div className="rounded-xl bg-navy-950 border border-slate-800 p-3">
               <dt className="text-xs text-slate-400">Conversation Risk & Duration</dt>
@@ -162,7 +200,7 @@ export default function ActivityPage() {
 
           <div className="space-y-1.5">
             <label htmlFor="receipt-notes" className="block text-xs font-semibold text-slate-400">
-              Optional User Notes (included in copy/print)
+              Optional User Notes (included in copy/print/export)
             </label>
             <textarea
               id="receipt-notes"
@@ -190,6 +228,14 @@ export default function ActivityPage() {
             >
               <Printer className="w-4 h-4" />
               Print / Export PDF
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadTxt}
+              className="min-h-[48px] px-4 py-2 rounded-xl bg-navy-800 border border-slate-700 text-white font-semibold text-sm inline-flex items-center gap-2"
+            >
+              <Download className="w-4 h-4" />
+              Download (.txt)
             </button>
             <button
               type="button"
